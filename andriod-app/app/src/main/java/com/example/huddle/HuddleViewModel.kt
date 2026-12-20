@@ -262,6 +262,21 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun registerEmail(email: String, name: String, password: String, avatarPreset: Int) {
+        if (state.value.loading) return
+        navigation = viewModelScope.launch {
+            mutableState.update { it.copy(loading = true, error = null) }
+            try {
+                repository.registerEmail(email.trim(), name.trim(), password, avatarPreset)
+                enterChats(repository.me())
+            } catch (error: Exception) {
+                report(error)
+            } finally {
+                mutableState.update { it.copy(loading = false) }
+            }
+        }
+    }
+
     fun authenticate(register: Boolean, identifier: String, name: String, password: String) {
         if (state.value.loading) return
         navigation = viewModelScope.launch {

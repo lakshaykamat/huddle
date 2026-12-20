@@ -1,5 +1,6 @@
 import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { randomBytes, randomInt } from 'node:crypto';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { User } from '../users/user.schema';
@@ -19,20 +20,25 @@ export class AuthService {
 
   async register(dto: RegisterDto) {
     const passwordHash = await hashPassword(dto.password);
-    let user;
-    try {
-      user = await this.users.create({
-        username: dto.username.toLowerCase(),
-        email: dto.email?.toLowerCase(),
-        displayName: dto.displayName,
-        bio: dto.bio,
-        passwordHash,
-      });
-    } catch (error) {
-      if (isDuplicateKey(error)) throw new ConflictException('Username or email already exists');
-      throw error;
+    const email = dto.email?.trim().toLowerCase();
+    const base = (email?.split('@')[0] ?? 'user').replace(/[^a-z0-9_]/g, '_').slice(0, 30);
+    const seed = base.length >= 3 ? base : 'user';
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const username = dto.username?.toLowerCase() ??
+        (attempt === 0 ? seed : seed.slice(0, 21) + '_' + randomBytes(4).toString('hex'));
+      try {
+        const user = await this.users.create({
+          username, email, displayName: dto.displayName, bio: dto.bio,
+          avatarPreset: dto.avatarPreset ?? randomInt(5), passwordHash,
+        });
+        return this.createSession(user._id.toString());
+      } catch (error) {
+        if (!isDuplicateKey(error)) throw error;
+        const key = (error as { keyPattern?: Record<string, unknown> }).keyPattern;
+        if (dto.username || !key?.username) throw new ConflictException('Username or email already exists');
+      }
     }
-    return this.createSession(user._id.toString());
+    throw new ConflictException('Could not generate a unique username. Please try again.');
   }
 
   async login(dto: LoginDto) {

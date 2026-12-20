@@ -32,6 +32,8 @@ class Repository private constructor(private val store: SessionStore) {
     suspend fun login(identifier: String, password: String) = save(api.login(LoginRequest(identifier, password)))
     suspend fun register(username: String, name: String, password: String) =
         save(api.register(RegisterRequest(username, name, password)))
+    suspend fun registerEmail(email: String, name: String, password: String, avatarPreset: Int) =
+        save(api.register(RegisterRequest(null, name, password, email, avatarPreset)))
 
     suspend fun refreshToken(previous: String): String = refreshLock.withLock {
         val current = session ?: throw SessionExpired()

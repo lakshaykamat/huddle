@@ -81,7 +81,9 @@ fun HuddleApp(model: HuddleViewModel) {
                         TextButton(onClick = model::logout) { Text("Sign out") }
                     }
                 }
-                Screen.AUTH -> AuthForm(state.loading, model::authenticate)
+                Screen.AUTH -> AuthJourney(state.loading, model::registerEmail) { identifier, password ->
+                    model.authenticate(false, identifier, "", password)
+                }
                 Screen.CHATS -> Chats(state, model)
                 Screen.SEARCH -> Search(state, model)
                 Screen.CHAT -> Chat(state, model)

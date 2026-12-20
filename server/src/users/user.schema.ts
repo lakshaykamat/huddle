@@ -17,6 +17,9 @@ export class User {
   @Prop({ trim: true })
   bio?: string;
 
+  @Prop({ type: Number, min: 0, max: 4 })
+  avatarPreset?: number;
+
   @Prop({ required: true, select: false })
   passwordHash!: string;
 

@@ -54,8 +54,8 @@ private val portraits = listOf(
 )
 
 @Composable
-internal fun Portrait(user: User?, modifier: Modifier) {
-    val index = (user?.id?.hashCode() ?: 0).ushr(1) % portraits.size
+internal fun Portrait(user: User?, modifier: Modifier, preset: Int? = user?.avatarPreset) {
+    val index = preset?.takeIf { it in portraits.indices } ?: ((user?.id?.hashCode() ?: 0).ushr(1) % portraits.size)
     val p = portraits[index]
     val bg = Color(p.bg)
     val skin = Color(p.skin)
