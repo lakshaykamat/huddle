@@ -51,23 +51,19 @@ fun AttachmentButtons(model: HuddleViewModel) {
         if (granted) recording = true
         else Toast.makeText(context, "Microphone permission is required to record.", Toast.LENGTH_SHORT).show()
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        TextButton(onClick = { picker.launch(arrayOf("image/*", "video/*", "audio/*", "application/pdf", "text/plain",
+    Row {
+        IconButton(onClick = { picker.launch(arrayOf("image/*", "video/*", "audio/*", "application/pdf", "text/plain",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "application/vnd.openxmlformats-officedocument.presentationml.presentation")) }) {
-            HuddleGlyph(HuddleIcon.Attach, Modifier.size(18.dp), MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(6.dp))
-            Text("Attach file")
+            HuddleGlyph(HuddleIcon.Attach, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant, "Attach file")
         }
-        TextButton(onClick = {
+        IconButton(onClick = {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
                 recording = true
             else microphone.launch(Manifest.permission.RECORD_AUDIO)
         }) {
-            HuddleGlyph(HuddleIcon.Mic, Modifier.size(18.dp), MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(6.dp))
-            Text("Voice note")
+            HuddleGlyph(HuddleIcon.Mic, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant, "Voice note")
         }
     }
     if (recording) RecordingDialog(

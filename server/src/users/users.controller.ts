@@ -41,7 +41,7 @@ export class UsersController {
     const changes: Partial<UpdateProfileDto> = {};
     if (dto.displayName !== undefined) changes.displayName = dto.displayName;
     if (dto.bio !== undefined) changes.bio = dto.bio;
-    const user = await this.users.findByIdAndUpdate(request.user.id, { $set: changes }, { new: true });
+    const user = await this.users.findByIdAndUpdate(request.user.id, { $set: changes }, { returnDocument: 'after' });
     if (!user) throw new NotFoundException();
     const result = this.view(user);
     const peers = await this.conversations.peers(request.user.id);

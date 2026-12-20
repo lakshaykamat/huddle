@@ -33,7 +33,7 @@ class MessagingFlowTest {
         }
 
         // Sign out any session left by a previous manual run.
-        if (compose.onAllNodesWithText("Find people").fetchSemanticsNodes().isNotEmpty()) {
+        if (compose.onAllNodesWithText("Search people...").fetchSemanticsNodes().isNotEmpty()) {
             compose.onNodeWithContentDescription("More options").performClick()
             compose.onNodeWithText("Sign out").performClick()
         }
@@ -42,8 +42,8 @@ class MessagingFlowTest {
         compose.onNodeWithText("Username").performTextInput(alice)
         compose.onNodeWithText("Password").performTextInput("password123")
         compose.onNodeWithText("Register").performClick()
-        waitFor("Find people")
-        compose.onNodeWithText("Find people").performClick()
+        waitFor("Search people...")
+        compose.onNodeWithText("Search people...").performClick()
         compose.onNodeWithText("Username").performTextInput(bob)
         compose.onNodeWithText("Search").performClick()
         waitFor("@" + bob)

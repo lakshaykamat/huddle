@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -53,9 +54,9 @@ internal fun UserAvatar(user: User?, size: Dp = 44.dp, showPresence: Boolean = f
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         Portrait(user, Modifier.size(size))
         if (showPresence && user?.online == true) {
-            Box(Modifier.align(Alignment.BottomEnd).size(13.dp).clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surface).border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                .background(Color(0xFF34865C), CircleShape))
+            Box(Modifier.align(Alignment.BottomEnd).offset(x = 1.dp, y = 1.dp).size(14.dp)
+                .background(Color(0xFF34865C), CircleShape)
+                .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape))
         }
     }
 }

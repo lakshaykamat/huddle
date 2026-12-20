@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -24,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -36,6 +38,7 @@ import com.example.huddle.ThemeMode
 import com.example.huddle.isAfter
 import com.example.huddle.data.Conversation
 import com.example.huddle.data.Message
+import com.example.huddle.data.OfflineStore
 import com.example.huddle.data.User
 import androidx.compose.ui.platform.LocalContext
 import java.time.Instant
@@ -115,14 +118,12 @@ private fun Header(state: HuddleState, model: HuddleViewModel) {
             if (state.screen == Screen.CHAT) {
                 val user = state.conversation?.otherUser
                 if (user != null) {
-                    IconButton(onClick = { model.showProfile(user.id) }) {
-                        Box(Modifier.semantics { contentDescription = "Profile" }) { UserAvatar(user, 40.dp, true) }
-                    }
+                    AvatarProfileButton(user, 40.dp) { model.showProfile(user.id) }
                 } else UserAvatar(null, 40.dp)
             }
             Column(Modifier.weight(1f).padding(start = 8.dp)) {
                 Text(when (state.screen) {
-                    Screen.SEARCH -> "Find people"
+                    Screen.SEARCH -> "New chat"
                     Screen.CHAT -> state.conversation?.otherUser?.displayName ?: "Conversation"
                     Screen.PROFILE -> "Profile"
                     Screen.ATTACHMENT -> "Attachment"
@@ -138,9 +139,7 @@ private fun Header(state: HuddleState, model: HuddleViewModel) {
         }
         if (state.screen == Screen.CHATS) {
             state.user?.let { user ->
-                IconButton(onClick = { model.showProfile(user.id) }) {
-                    Box(Modifier.semantics { contentDescription = "Profile" }) { UserAvatar(user, 36.dp, true) }
-                }
+                AvatarProfileButton(user, 36.dp) { model.showProfile(user.id) }
             }
             ActionsMenu(listOf(
                 (if (state.showArchived) "Active chats" else "Archived chats") to model::toggleArchived,
@@ -157,7 +156,15 @@ private fun Header(state: HuddleState, model: HuddleViewModel) {
             }
         }
     }
-    HorizontalDivider()
+    if (state.screen != Screen.CHATS) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+private fun AvatarProfileButton(user: User, size: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+    Box(Modifier.size(48.dp).semantics { contentDescription = "Profile" }
+        .clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+        UserAvatar(user, size, true)
+    }
 }
 
 @Composable
@@ -207,6 +214,8 @@ private fun AuthForm(loading: Boolean, submit: (Boolean, String, String, String)
 @Composable
 private fun Chats(state: HuddleState, model: HuddleViewModel) {
     val chats = state.conversations.filter { it.archived == state.showArchived }
+    val context = LocalContext.current
+    val store = remember(context.applicationContext) { OfflineStore(context.applicationContext) }
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)
             .clickable(onClick = model::showSearch),
@@ -232,15 +241,29 @@ private fun Chats(state: HuddleState, model: HuddleViewModel) {
     } else {
         LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
             items(chats, key = { it.id }) { conversation ->
-                ConversationRow(conversation) { model.openChat(conversation) }
+                ConversationRow(conversation, state.user?.id, store) { model.openChat(conversation) }
             }
         }
     }
 }
 
 @Composable
-private fun ConversationRow(conversation: Conversation, onClick: () -> Unit) {
+private fun ConversationRow(conversation: Conversation, owner: String?, store: OfflineStore, onClick: () -> Unit) {
     val user = conversation.otherUser
+    val messages = if (owner != null) {
+        val flow = remember(store, owner, conversation.id) { store.messages(owner, conversation.id) }
+        val cached by flow.collectAsState(initial = emptyList())
+        cached
+    } else emptyList()
+    val latest = messages.firstOrNull()
+    val preview = latest?.let {
+        when {
+            it.deletedAt != null -> "Message deleted"
+            it.text.isNotBlank() -> it.text
+            it.attachment != null -> it.attachment.name
+            else -> null
+        }
+    }
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)
         .padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -248,7 +271,7 @@ private fun ConversationRow(conversation: Conversation, onClick: () -> Unit) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(user?.displayName ?: "Unknown user", style = MaterialTheme.typography.titleMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            user?.let { Text("@" + it.username + " · " + presenceText(it), style = MaterialTheme.typography.bodyMedium,
+            preview?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -271,7 +294,8 @@ private fun Search(state: HuddleState, model: HuddleViewModel) {
     var query by rememberSaveable { mutableStateOf("") }
     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
-            label = { Text("Username") }, singleLine = true, shape = RoundedCornerShape(18.dp))
+            label = { Text("Username") }, singleLine = true, shape = CircleShape,
+            leadingIcon = { HuddleGlyph(HuddleIcon.Search, color = MaterialTheme.colorScheme.onSurfaceVariant) })
         Button(onClick = { model.search(query) }, enabled = query.isNotBlank() && !state.loading) { Text("Search") }
         if (state.results.isEmpty() && !state.loading) Text("Search by username to find a person.")
         LazyColumn {
@@ -304,15 +328,27 @@ private fun Chat(state: HuddleState, model: HuddleViewModel) {
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(state.messages, key = { it.id }) { message ->
+            itemsIndexed(state.messages, key = { _, message -> message.id }) { index, message ->
                 val mine = message.senderId == state.user?.id
                 val read = state.conversation?.let {
                     it.otherReadAt != null && !isAfter(message.createdAt, message.id, it.otherReadAt, it.otherReadId)
                 } == true
+                Column {
+                val day = messageDay(message.createdAt)
+                val olderDay = state.messages.getOrNull(index + 1)?.let { messageDay(it.createdAt) }
+                if (day != null && day != olderDay) {
+                    Surface(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp),
+                        shape = CircleShape, color = MaterialTheme.colorScheme.surface,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Text(day, Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium)
+                    }
+                }
                 MessageBubble(message, mine, read, state.conversation?.otherUser, state.messages.find { it.id == message.replyTo },
                     onReply = { model.replyTo(message) }, onEdit = { model.editMessage(message) },
                     onDelete = { model.deleteMessage(message) }, onOpen = { model.previewAttachment(message) },
                     onRetry = { model.retryMessage(message) }, onDiscard = { model.discardMessage(message) })
+                }
             }
             if (state.nextCursor != null) {
                 item {
@@ -329,16 +365,19 @@ private fun Chat(state: HuddleState, model: HuddleViewModel) {
         }
         if (state.conversation?.canSend == false) {
             Text("Messaging is unavailable for this conversation.", Modifier.padding(12.dp))
-        } else Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+        } else Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(state.draft, model::updateDraft, Modifier.weight(1f),
-                placeholder = { Text("Message") }, maxLines = 4, shape = RoundedCornerShape(24.dp))
-            FilledIconButton(onClick = { model.send(state.draft) }, enabled = state.draft.isNotBlank() && !state.sending) {
+            OutlinedTextField(state.draft, model::updateDraft, Modifier.weight(1f).heightIn(min = 56.dp),
+                placeholder = { Text("Message") }, maxLines = 4, shape = RoundedCornerShape(24.dp),
+                trailingIcon = {
+                    if (state.editing == null) AttachmentButtons(model)
+                })
+            FilledIconButton(onClick = { model.send(state.draft) }, modifier = Modifier.size(56.dp),
+                enabled = !state.sending) {
                 if (state.editing != null) Text("Save")
                 else HuddleGlyph(HuddleIcon.Send, color = MaterialTheme.colorScheme.onPrimary, description = "Send")
             }
         }
-        if (state.editing == null && state.conversation?.canSend != false) AttachmentButtons(model)
     }
 }
 
@@ -374,7 +413,8 @@ private fun MessageBubble(message: Message, mine: Boolean, read: Boolean, sender
                     if (message.text.isNotBlank()) Text(message.text)
                 }
                 val details = buildList {
-                    add(formatTime(message.createdAt))
+                    add(runCatching { DateTimeFormatter.ofPattern("h:mm a").withZone(ZoneId.systemDefault())
+                        .format(Instant.parse(message.createdAt)) }.getOrDefault(formatTime(message.createdAt)))
                     if (message.editedAt != null && message.deletedAt == null) add("Edited")
                     if (mine) add(message.delivery ?: if (read) "Read" else "Sent")
                 }
@@ -435,7 +475,9 @@ private fun Profile(state: HuddleState, model: HuddleViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            UserAvatar(user, 76.dp, true)
+            Box(Modifier.border(2.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape).padding(4.dp)) {
+                UserAvatar(user, 76.dp, true)
+            }
             Text(user.displayName, style = MaterialTheme.typography.titleLarge)
             Text("@" + user.username, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -540,4 +582,15 @@ private fun relativeTime(timestamp: String): String = runCatching {
         else -> DateTimeFormatter.ofPattern("MMM d").withZone(ZoneId.systemDefault()).format(instant)
     }
 }.getOrDefault("")
+
+private fun messageDay(timestamp: String): String? = runCatching {
+    val zone = ZoneId.systemDefault()
+    val date = Instant.parse(timestamp).atZone(zone).toLocalDate()
+    val today = java.time.LocalDate.now(zone)
+    when (date) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> date.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))
+    }
+}.getOrNull()
 

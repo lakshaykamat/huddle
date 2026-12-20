@@ -30,7 +30,7 @@ export class ConversationsService {
     try {
       conversation = await this.conversations.findOneAndUpdate(
         { userA, userB }, { $setOnInsert: { userA, userB } },
-        { upsert: true, new: true, setDefaultsOnInsert: true },
+        { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
       );
     } catch (error) {
       if (!isDuplicateKey(error)) throw error;
@@ -74,7 +74,7 @@ export class ConversationsService {
     const fields: Record<string, boolean> = {};
     if (changes.muted !== undefined) fields['muted' + side] = changes.muted;
     if (changes.archived !== undefined) fields['archived' + side] = changes.archived;
-    const updated = await this.conversations.findByIdAndUpdate(id, { $set: fields }, { new: true });
+    const updated = await this.conversations.findByIdAndUpdate(id, { $set: fields }, { returnDocument: 'after' });
     if (!updated) throw new NotFoundException();
     const result = await this.view(updated, userId);
     this.events.publish([userId], result, 'conversation:preferences');

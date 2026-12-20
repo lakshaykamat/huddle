@@ -113,7 +113,7 @@ export class MessagesService {
       ? { $set: changes, $unset: { text: 1 } }
       : { $set: changes };
     const message = await this.messages.findOneAndUpdate(
-      { _id: messageId, conversationId, senderId: userId, deletedAt: null }, update, { new: true },
+      { _id: messageId, conversationId, senderId: userId, deletedAt: null }, update, { returnDocument: 'after' },
     );
     if (!message) throw new BadRequestException('Message was deleted');
     if (changes.deletedAt && original.attachment) await this.storage.remove(original.attachment.key);
