@@ -543,7 +543,15 @@ private fun MessageBubble(message: Message, mine: Boolean, read: Boolean, sender
     currentUserId: String?, highlightQuery: String) {
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var showImage by remember(message.id) { mutableStateOf(false) }
     val context = LocalContext.current
+    val imageOnly = message.deletedAt == null && message.attachment?.kind == "image" &&
+        message.text.isBlank() && message.forwardedFrom == null && message.replyTo == null
+    val details = buildList {
+        add(runCatching { DateTimeFormatter.ofPattern("h:mm a").withZone(ZoneId.systemDefault())
+            .format(Instant.parse(message.createdAt)) }.getOrDefault(formatTime(message.createdAt)))
+        if (message.editedAt != null && message.deletedAt == null) add("Edited")
+    }.joinToString(" · ")
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.Bottom) {
         if (!mine) {
@@ -558,7 +566,8 @@ private fun MessageBubble(message: Message, mine: Boolean, read: Boolean, sender
             contentColor = if (mine) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
         ) {
             Column(Modifier.widthIn(max = 300.dp).clickable(enabled = message.deletedAt == null) { menu = true }
-                .padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                .padding(horizontal = if (imageOnly) 0.dp else 14.dp, vertical = if (imageOnly) 0.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 message.forwardedFrom?.let { forwarded ->
                     Text("Forwarded", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -578,17 +587,19 @@ private fun MessageBubble(message: Message, mine: Boolean, read: Boolean, sender
                 }
                 if (message.deletedAt != null) Text("Message deleted")
                 else {
-                    message.attachment?.let { Text("${it.kind.replaceFirstChar { c -> c.uppercase() }} · ${it.name}") }
+                    message.attachment?.let {
+                        if (it.kind == "image") ChatMessageImage(message, { showImage = true },
+                            overlayTime = details.takeIf { imageOnly }, mine = mine, read = read)
+                        else Text("${it.kind.replaceFirstChar { c -> c.uppercase() }} · ${it.name}")
+                    }
                     if (message.text.isNotBlank()) HighlightedText(message.text, highlightQuery)
                 }
-                val details = buildList {
-                    add(runCatching { DateTimeFormatter.ofPattern("h:mm a").withZone(ZoneId.systemDefault())
-                        .format(Instant.parse(message.createdAt)) }.getOrDefault(formatTime(message.createdAt)))
-                    if (message.editedAt != null && message.deletedAt == null) add("Edited")
-                    if (mine) add(message.delivery ?: if (read) "Read" else "Sent")
+                if (!imageOnly) Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(details, style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (mine) DeliveryTicks(read, message.delivery)
                 }
-                Text(details.joinToString(" · "), Modifier.align(Alignment.End),
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (message.reactions.isNotEmpty()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         message.reactions.forEach { reaction ->
@@ -610,7 +621,10 @@ private fun MessageBubble(message: Message, mine: Boolean, read: Boolean, sender
             }
             if (message.delivery == null) {
             if (message.attachment != null) {
-                DropdownMenuItem(text = { Text("Open attachment") }, onClick = { menu = false; onOpen() })
+                DropdownMenuItem(text = { Text("Open attachment") }, onClick = {
+                    menu = false
+                    if (message.attachment?.kind == "image") showImage = true else onOpen()
+                })
             }
             DropdownMenuItem(text = { Text("Reply") }, onClick = { menu = false; onReply() })
             DropdownMenuItem(text = { Text("Forward") }, onClick = { menu = false; onForward() })
@@ -634,6 +648,9 @@ private fun MessageBubble(message: Message, mine: Boolean, read: Boolean, sender
             }
         }
         }
+    }
+    if (showImage && message.deletedAt == null && message.attachment?.kind == "image") {
+        FullScreenChatImage(message) { showImage = false }
     }
     if (confirmDelete) {
         AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Delete message?") },

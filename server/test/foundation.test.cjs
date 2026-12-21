@@ -9,6 +9,23 @@ const { UserSchema } = require('../dist/users/user.schema');
 const { RefreshTokenSchema } = require('../dist/auth/refresh-token.schema');
 const { ConversationSchema } = require('../dist/conversations/conversation.schema');
 const { MessageSchema } = require('../dist/messages/message.schema');
+const { UsersController } = require('../dist/users/users.controller');
+
+test('missing avatar files do not set image response headers', async () => {
+  const headers = [];
+  const missing = new Error('Profile picture not found');
+  const controller = {
+    users: { findById: () => ({ select: async () => ({ avatarFileId: 'file-id' }) }) },
+    storage: { profileImage: async () => { throw missing; } },
+  };
+  await assert.rejects(
+    UsersController.prototype.avatar.call(controller, '0123456789abcdef01234567', {}, {
+      setHeader: (...args) => headers.push(args),
+    }),
+    (error) => error === missing,
+  );
+  assert.deepEqual(headers, []);
+});
 
 test('configuration supplies local defaults and rejects invalid values', () => {
   const JWT_SECRET = 'a'.repeat(32);
@@ -41,7 +58,12 @@ test('schemas define the required indexes and hide credentials by default', () =
   assert.equal(RefreshTokenSchema.path('tokenHash').options.select, false);
   assert.ok(UserSchema.indexes().some(([keys, options]) => keys.username === 1 && options.unique));
   assert.equal(UserSchema.path('email').isRequired, true);
-  assert.ok(UserSchema.indexes().some(([keys, options]) => keys.email === 1 && options.unique && !options.sparse));
+  const emailIndexes = UserSchema.indexes().filter(([keys]) => keys.email === 1);
+  const phoneIndexes = UserSchema.indexes().filter(([keys]) => keys.phoneNumber === 1);
+  assert.equal(emailIndexes.length, 1);
+  assert.ok(emailIndexes[0][1].unique && emailIndexes[0][1].sparse);
+  assert.equal(phoneIndexes.length, 1);
+  assert.ok(phoneIndexes[0][1].unique && phoneIndexes[0][1].sparse);
   assert.ok(RefreshTokenSchema.indexes().some(([keys, options]) => keys.expiresAt === 1 && options.expireAfterSeconds === 0));
   assert.ok(ConversationSchema.indexes().some(([keys, options]) => keys.userA === 1 && keys.userB === 1 && options.unique));
   assert.ok(MessageSchema.indexes().some(([keys]) => keys.conversationId === 1 && keys.createdAt === -1));

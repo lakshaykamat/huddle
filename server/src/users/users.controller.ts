@@ -114,11 +114,12 @@ export class UsersController {
     if (!Types.ObjectId.isValid(id) || id.length !== 24) throw new NotFoundException();
     const user = await this.users.findById(id).select('avatarFileId');
     if (!user?.avatarFileId) throw new NotFoundException('Profile picture not found');
+    const stream = await this.storage.profileImage(user.avatarFileId);
     response.setHeader('Content-Type', 'image/webp');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Cache-Control', 'private, no-cache');
     response.setHeader('Content-Disposition', 'inline; filename="avatar.webp"');
-    return new StreamableFile(await this.storage.profileImage(user.avatarFileId));
+    return new StreamableFile(stream);
   }
 
   @Get('search')

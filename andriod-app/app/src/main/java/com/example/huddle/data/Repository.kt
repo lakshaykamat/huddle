@@ -1,5 +1,11 @@
 package com.example.huddle.data
 
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.util.LruCache
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.io.File
 import com.example.huddle.BuildConfig
 import android.content.Context
 import android.net.Uri
@@ -16,6 +22,55 @@ import retrofit2.converter.gson.GsonConverterFactory
 import java.util.concurrent.TimeUnit
 
 class Repository private constructor(private val store: SessionStore) {
+    private val messageImages = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+    private val imageDownloads = Semaphore(3)
+
+    suspend fun messageImage(context: Context, message: Message, fullSize: Boolean = false): Bitmap {
+        val attachment = requireNotNull(message.attachment)
+        require(attachment.kind == "image" && attachment.size <= AttachmentTransfer.MAX_BYTES)
+        if (session == null) throw SessionExpired()
+        val key = attachment.fileId + if (fullSize) ":full" else ":thumbnail"
+        messageImages.get(key)?.let { return it }
+        return imageDownloads.withPermit {
+            messageImages.get(key)?.let { return@withPermit it }
+            val currentSession = session ?: throw SessionExpired()
+            val body = authorized { api.download(it, message.conversationId, message.id) }
+            withContext(Dispatchers.IO) {
+                val temp = File.createTempFile("chat-image-", ".tmp", context.cacheDir)
+                try {
+                    body.use { response ->
+                        response.byteStream().use { input ->
+                            temp.outputStream().use { output ->
+                                val buffer = ByteArray(8192)
+                                var total = 0L
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    total += count
+                                    require(total <= AttachmentTransfer.MAX_BYTES)
+                                    output.write(buffer, 0, count)
+                                }
+                            }
+                        }
+                    }
+                    val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(temp)) { decoder, info, _ ->
+                        val width = info.size.width
+                        val height = info.size.height
+                        val target = if (fullSize) 2560f else 1024f
+                        val scale = minOf(1f, target / maxOf(width, height))
+                        decoder.setTargetSize(maxOf(1, (width * scale).toInt()), maxOf(1, (height * scale).toInt()))
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    }
+                    if (session == currentSession) messageImages.put(key, bitmap)
+                    bitmap
+                } finally {
+                    temp.delete()
+                }
+            }
+        }
+    }
     private val api = Retrofit.Builder()
         .baseUrl(BuildConfig.BASE_URL)
         .client(OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build())
@@ -136,6 +191,7 @@ class Repository private constructor(private val store: SessionStore) {
 
     fun clear() {
         session = null
+        messageImages.evictAll()
         store.clear()
     }
 

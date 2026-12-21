@@ -11,7 +11,7 @@ export class User {
   @Prop({ required: true, trim: true, lowercase: true })
   email!: string;
 
-  @Prop({ type: String, sparse: true })
+  @Prop({ type: String })
   phoneNumber?: string;
 
   @Prop({ required: true, trim: true })
@@ -37,5 +37,6 @@ export class User {
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);
-UserSchema.index({ email: 1 }, { unique: true });
-UserSchema.index({ phoneNumber: 1 }, { unique: true, sparse: true });
+UserSchema.index({ email: 1 }, { unique: true, sparse: true });
+// The legacy phoneNumber_1 index is sparse and non-unique.
+UserSchema.index({ phoneNumber: 1 }, { name: 'phoneNumber_unique_sparse', unique: true, sparse: true });
