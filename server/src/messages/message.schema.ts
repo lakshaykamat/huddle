@@ -26,6 +26,19 @@ export class Message {
   @Prop({ type: MongoSchema.Types.ObjectId, ref: Message.name })
   replyTo?: Types.ObjectId;
 
+  @Prop({ type: Object })
+  forwardedFrom?: {
+    senderId: Types.ObjectId;
+    displayName: string;
+    username: string;
+    createdAt: Date;
+    text: string;
+    attachmentName?: string;
+  };
+
+  @Prop({ type: [{ emoji: { type: String, required: true }, userIds: [{ type: MongoSchema.Types.ObjectId, ref: User.name }] }], default: [] })
+  reactions!: Array<{ emoji: string; userIds: Types.ObjectId[] }>;
+
   @Prop({ type: Date })
   editedAt?: Date;
 

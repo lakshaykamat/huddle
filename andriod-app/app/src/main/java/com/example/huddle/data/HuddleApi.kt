@@ -44,8 +44,22 @@ interface HuddleApi {
     @PATCH("users/me")
     suspend fun updateProfile(@Header("Authorization") auth: String, @Body body: UpdateProfile): User
 
+    @Multipart
+    @POST("users/me/avatar")
+    suspend fun uploadAvatar(@Header("Authorization") auth: String, @Part file: MultipartBody.Part): User
+
+    @DELETE("users/me/avatar")
+    suspend fun removeAvatar(@Header("Authorization") auth: String): User
+
+    @Streaming
+    @GET("users/{id}/avatar")
+    suspend fun avatar(@Header("Authorization") auth: String, @Path("id") id: String): ResponseBody
+
     @GET("users/search")
     suspend fun search(@Header("Authorization") auth: String, @Query("q") query: String): List<User>
+
+    @POST("users/contacts/match")
+    suspend fun matchContacts(@Header("Authorization") auth: String, @Body body: MatchContactsRequest): List<User>
 
     @GET("conversations")
     suspend fun conversations(@Header("Authorization") auth: String): List<Conversation>
@@ -81,6 +95,14 @@ interface HuddleApi {
         @Query("limit") limit: Int = 30,
     ): MessagePage
 
+    @GET("conversations/{id}/messages/search")
+    suspend fun searchMessages(@Header("Authorization") auth: String, @Path("id") id: String,
+        @Query("query") query: String, @Query("before") before: String?): MessageSearchPage
+
+    @GET("conversations/{id}/messages/{messageId}/context")
+    suspend fun messageContext(@Header("Authorization") auth: String, @Path("id") id: String,
+        @Path("messageId") messageId: String): MessagePage
+
     @POST("conversations/{id}/messages")
     suspend fun send(@Header("Authorization") auth: String, @Path("id") id: String, @Body body: SendMessage): Message
 
@@ -97,6 +119,14 @@ interface HuddleApi {
 
     @POST("conversations/{id}/messages/read")
     suspend fun read(@Header("Authorization") auth: String, @Path("id") id: String, @Body body: ReadMessage)
+
+    @POST("conversations/{id}/messages/{messageId}/reactions")
+    suspend fun react(@Header("Authorization") auth: String, @Path("id") id: String,
+        @Path("messageId") messageId: String, @Body body: ToggleReaction): Message
+
+    @POST("conversations/{id}/messages/{messageId}/forward")
+    suspend fun forward(@Header("Authorization") auth: String, @Path("id") id: String,
+        @Path("messageId") messageId: String, @Body body: ForwardMessage): Message
 
     @PATCH("conversations/{id}/messages/{messageId}")
     suspend fun edit(@Header("Authorization") auth: String, @Path("id") id: String,

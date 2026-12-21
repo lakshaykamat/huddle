@@ -6,13 +6,13 @@ import { AttachmentsModule } from '../attachments/attachments.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PrivacyModule } from '../privacy/privacy.module';
 import { MessageEventsModule } from './message-events.module';
-import { MessagesController } from './messages.controller';
+import { AttachmentUploadInterceptor, MessagesController } from './messages.controller';
 import { MessagesGateway } from './messages.gateway';
 import { MessagesService } from './messages.service';
 
 @Module({
   imports: [DatabaseModule, AuthModule, ConversationsModule, MessageEventsModule, AttachmentsModule, NotificationsModule, PrivacyModule],
   controllers: [MessagesController],
-  providers: [MessagesService, MessagesGateway],
+  providers: [MessagesService, MessagesGateway, AttachmentUploadInterceptor],
 })
 export class MessagesModule {}

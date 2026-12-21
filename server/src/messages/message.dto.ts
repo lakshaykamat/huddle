@@ -39,6 +39,17 @@ export class ReadMessageDto {
   messageId!: string;
 }
 
+export class ReactionDto {
+  @IsString()
+  @Matches(/^(?:👍|❤️|😂|😮|😢|🎉)$/)
+  emoji!: string;
+}
+
+export class ForwardMessageDto {
+  @IsMongoId()
+  targetConversationId!: string;
+}
+
 export class TypingDto {
   @IsMongoId()
   conversationId!: string;
@@ -63,4 +74,14 @@ export class MessagePageDto {
   @Min(1)
   @Max(100)
   limit = 30;
+}
+
+export class MessageSearchDto {
+  @IsString()
+  @Length(1, 100)
+  query!: string;
+
+  @IsOptional()
+  @IsMongoId()
+  before?: string;
 }

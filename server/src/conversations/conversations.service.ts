@@ -68,11 +68,15 @@ export class ConversationsService {
     return chat;
   }
 
-  async preferences(id: string, userId: string, changes: { muted?: boolean; archived?: boolean }) {
+  async preferences(id: string, userId: string, changes: { muteForMinutes?: number; archived?: boolean }) {
     const chat = await this.requireMember(id, userId);
     const side = String(chat.userA) === userId ? 'A' : 'B';
-    const fields: Record<string, boolean> = {};
-    if (changes.muted !== undefined) fields['muted' + side] = changes.muted;
+    const fields: Record<string, boolean | Date | null> = {};
+    if (changes.muteForMinutes !== undefined) {
+      fields['mutedUntil' + side] = changes.muteForMinutes === 0
+        ? null
+        : new Date(Date.now() + changes.muteForMinutes * 60_000);
+    }
     if (changes.archived !== undefined) fields['archived' + side] = changes.archived;
     const updated = await this.conversations.findByIdAndUpdate(id, { $set: fields }, { returnDocument: 'after' });
     if (!updated) throw new NotFoundException();
@@ -104,7 +108,7 @@ export class ConversationsService {
   private async view(conversation: {
     _id: Types.ObjectId; userA: Types.ObjectId; userB: Types.ObjectId;
     readA?: Types.ObjectId; readAtA?: Date; readB?: Types.ObjectId; readAtB?: Date;
-    mutedA?: boolean; mutedB?: boolean; archivedA?: boolean; archivedB?: boolean;
+    mutedUntilA?: Date; mutedUntilB?: Date; archivedA?: boolean; archivedB?: boolean;
     createdAt?: Date; updatedAt?: Date;
   }, userId: string) {
     const isA = String(conversation.userA) === userId;
@@ -128,7 +132,10 @@ export class ConversationsService {
       id: String(conversation._id),
       otherUser: other ? { ...publicUser(other), online: relationship.allowed && this.presence.online(String(otherId)),
         lastSeen: relationship.allowed ? other.lastSeen ?? null : null } : null,
-      muted: (isA ? conversation.mutedA : conversation.mutedB) ?? false,
+      mutedUntil: (() => {
+        const mutedUntil = isA ? conversation.mutedUntilA : conversation.mutedUntilB;
+        return mutedUntil && mutedUntil.getTime() > Date.now() ? mutedUntil : null;
+      })(),
       archived: (isA ? conversation.archivedA : conversation.archivedB) ?? false,
       canSend: relationship.allowed,
       blockedByMe: relationship.blockedByMe,

@@ -17,7 +17,7 @@ import retrofit2.HttpException
 import java.io.IOException
 import java.io.File
 
-enum class Screen { RESTORE, AUTH, CHATS, SEARCH, CHAT, PROFILE, ATTACHMENT, PRIVACY }
+enum class Screen { RESTORE, AUTH, WELCOME, CHATS, SEARCH, CONTACTS, CHAT, PROFILE, ATTACHMENT, PRIVACY }
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 data class HuddleState(
@@ -25,6 +25,7 @@ data class HuddleState(
     val user: User? = null,
     val conversations: List<Conversation> = emptyList(),
     val results: List<User> = emptyList(),
+    val contactResults: List<User> = emptyList(),
     val conversation: Conversation? = null,
     val messages: List<Message> = emptyList(),
     val nextCursor: String? = null,
@@ -34,6 +35,15 @@ data class HuddleState(
     val connected: Boolean = false,
     val error: String? = null,
     val reply: Message? = null,
+    val forwardingMessage: Message? = null,
+    val messageSearchOpen: Boolean = false,
+    val messageSearchQuery: String = "",
+    val messageSearchResults: List<Message> = emptyList(),
+    val messageSearchNextCursor: String? = null,
+    val messageSearchLoading: Boolean = false,
+    val messageSearchError: String? = null,
+    val highlightQuery: String = "",
+    val jumpMessageId: String? = null,
     val editing: Message? = null,
     val typing: Boolean = false,
     val profile: User? = null,
@@ -72,6 +82,7 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
     private var transfer: Job? = null
     private var chatObservation: Job? = null
     private var messageObservation: Job? = null
+    private var messageSearchJob: Job? = null
     private val realtime = Realtime(
         onConnected = {
             mutableState.update { it.copy(connected = true) }
@@ -215,6 +226,7 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
         when (state.value.screen) {
             Screen.RESTORE -> restore()
             Screen.AUTH -> Unit
+            Screen.WELCOME -> Unit
             else -> {
                 repository.session?.let { realtime.connect(it.accessToken) }
                 registerDevice()
@@ -262,13 +274,17 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun registerEmail(email: String, name: String, password: String, avatarPreset: Int) {
+    fun registerEmail(email: String, password: String, avatarPreset: Int, phoneNumber: String?) {
         if (state.value.loading) return
         navigation = viewModelScope.launch {
             mutableState.update { it.copy(loading = true, error = null) }
             try {
-                repository.registerEmail(email.trim(), name.trim(), password, avatarPreset)
-                enterChats(repository.me())
+                repository.registerEmail(email.trim(), password, avatarPreset, phoneNumber)
+                val user = repository.me()
+                offline.setAccount(user)
+                mutableState.update { HuddleState(screen = Screen.WELCOME, user = user, theme = it.theme) }
+                delay(850)
+                enterChats(user)
             } catch (error: Exception) {
                 report(error)
             } finally {
@@ -277,13 +293,12 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun authenticate(register: Boolean, identifier: String, name: String, password: String) {
+    fun login(email: String, password: String) {
         if (state.value.loading) return
         navigation = viewModelScope.launch {
             mutableState.update { it.copy(loading = true, error = null) }
             try {
-                if (register) repository.register(identifier.trim(), name.trim(), password)
-                else repository.login(identifier.trim(), password)
+                repository.login(email.trim(), password)
                 val user = repository.me()
                 enterChats(user)
             } catch (error: Exception) {
@@ -331,6 +346,21 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
         mutableState.update { it.copy(screen = Screen.SEARCH, results = emptyList(), loading = false, error = null) }
     }
 
+    fun showContacts() {
+        navigation?.cancel()
+        mutableState.update { it.copy(screen = Screen.CONTACTS, contactResults = emptyList(), loading = false, error = null) }
+    }
+
+    fun matchContacts(numbers: List<String>) {
+        if (state.value.loading) return
+        navigation = viewModelScope.launch {
+            mutableState.update { it.copy(loading = true, error = null) }
+            try { mutableState.update { it.copy(contactResults = repository.matchContacts(numbers.distinct().take(500))) } }
+            catch (error: Exception) { report(error) }
+            finally { mutableState.update { it.copy(loading = false) } }
+        }
+    }
+
     fun search(query: String) {
         if (query.isBlank()) return
         navigate(Screen.SEARCH) {
@@ -340,7 +370,7 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun startConversation(user: User) {
-        navigate(Screen.SEARCH) {
+        navigate(state.value.screen) {
             val conversation = repository.createConversation(user.id)
             state.value.user?.id?.let { offline.saveChat(it, conversation) }
             openChat(conversation)
@@ -355,7 +385,10 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
         mutableState.update {
             it.copy(screen = Screen.CHAT, conversation = conversation, messages = emptyList(),
                 nextCursor = null, loading = true, sending = false, draft = "", error = null,
-                reply = null, editing = null, typing = false)
+                reply = null, editing = null, forwardingMessage = null, messageSearchOpen = false,
+                messageSearchQuery = "", messageSearchResults = emptyList(), messageSearchNextCursor = null,
+                highlightQuery = "",
+                jumpMessageId = null, typing = false)
         }
         state.value.user?.let { observeMessages(it.id, conversation.id) }
         navigation = viewModelScope.launch {
@@ -381,7 +414,10 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
         mutableState.update {
             it.copy(screen = Screen.CHATS, conversation = null, messages = emptyList(),
                 nextCursor = null, loading = false, sending = false, draft = "", error = null,
-                reply = null, editing = null, typing = false, profile = null)
+                reply = null, editing = null, forwardingMessage = null, messageSearchOpen = false,
+                messageSearchQuery = "", messageSearchResults = emptyList(), messageSearchNextCursor = null,
+                highlightQuery = "",
+                jumpMessageId = null, typing = false, profile = null)
         }
         loadChats()
     }
@@ -427,6 +463,85 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
                 if (state.value.conversation?.id == id) mutableState.update { it.copy(loading = false) }
             }
         }
+    }
+
+    fun showMessageSearch() {
+        messageSearchJob?.cancel()
+        mutableState.update { it.copy(messageSearchOpen = true, messageSearchQuery = "",
+            messageSearchResults = emptyList(), messageSearchNextCursor = null,
+            messageSearchLoading = false, messageSearchError = null) }
+    }
+
+    fun closeMessageSearch() {
+        messageSearchJob?.cancel()
+        mutableState.update { it.copy(messageSearchOpen = false, messageSearchLoading = false, messageSearchError = null) }
+    }
+
+    fun searchMessages(query: String) {
+        val id = state.value.conversation?.id ?: return
+        messageSearchJob?.cancel()
+        mutableState.update { it.copy(messageSearchQuery = query, messageSearchError = null,
+            messageSearchResults = emptyList(), messageSearchNextCursor = null,
+            messageSearchLoading = query.isNotBlank()) }
+        if (query.isBlank()) return
+        messageSearchJob = viewModelScope.launch {
+            delay(250)
+            try {
+                val page = repository.searchMessages(id, query.trim())
+                mutableState.update { if (it.conversation?.id == id && it.messageSearchQuery == query)
+                    it.copy(messageSearchResults = page.items, messageSearchNextCursor = page.nextCursor,
+                        messageSearchLoading = false) else it }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                mutableState.update { if (it.conversation?.id == id && it.messageSearchQuery == query) it.copy(messageSearchError = error.message,
+                    messageSearchLoading = false) else it }
+            }
+        }
+    }
+
+    fun loadMoreMessageSearch() {
+        val current = state.value
+        val conversationId = current.conversation?.id ?: return
+        val cursor = current.messageSearchNextCursor ?: return
+        val query = current.messageSearchQuery.trim()
+        if (current.messageSearchLoading || query.isBlank()) return
+        messageSearchJob?.cancel()
+        messageSearchJob = viewModelScope.launch {
+            mutableState.update { it.copy(messageSearchLoading = true, messageSearchError = null) }
+            try {
+                val page = repository.searchMessages(conversationId, query, cursor)
+                mutableState.update { if (it.conversation?.id == conversationId && it.messageSearchQuery.trim() == query)
+                    it.copy(messageSearchResults = it.messageSearchResults + page.items,
+                        messageSearchNextCursor = page.nextCursor, messageSearchLoading = false) else it }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                mutableState.update { it.copy(messageSearchError = error.message, messageSearchLoading = false) }
+            }
+        }
+    }
+
+    fun jumpToMessage(messageId: String) {
+        val id = state.value.conversation?.id ?: return
+        messageSearchJob?.cancel()
+        viewModelScope.launch {
+            mutableState.update { it.copy(messageSearchLoading = true, messageSearchError = null,
+                messageSearchOpen = false, highlightQuery = it.messageSearchQuery.trim()) }
+            try {
+                val page = repository.messageContext(id, messageId)
+                state.value.user?.id?.let { offline.saveMessages(it, page.items) }
+                mutableState.update { if (it.conversation?.id == id) it.copy(messages = page.items,
+                    nextCursor = page.nextCursor, jumpMessageId = messageId, messageSearchLoading = false) else it }
+            } catch (error: Exception) {
+                mutableState.update { it.copy(messageSearchError = error.message, messageSearchLoading = false,
+                    messageSearchOpen = true) }
+            }
+        }
+    }
+
+    fun completeMessageJump() {
+        mutableState.update { it.copy(jumpMessageId = null) }
     }
 
     fun updateDraft(text: String) {
@@ -604,6 +719,41 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun react(message: Message, emoji: String) {
+        viewModelScope.launch {
+            try {
+                val updated = repository.react(message.conversationId, message.id, emoji)
+                state.value.user?.id?.let { offline.saveMessages(it, listOf(updated)) }
+                mutableState.update { it.copy(messages = mergeMessages(it.messages, listOf(updated))) }
+            } catch (error: Exception) { report(error) }
+        }
+    }
+
+    fun beginForward(message: Message) {
+        mutableState.update { it.copy(forwardingMessage = message) }
+    }
+
+    fun cancelForward() {
+        mutableState.update { it.copy(forwardingMessage = null) }
+    }
+
+    fun forwardTo(conversation: Conversation) {
+        val message = state.value.forwardingMessage ?: return
+        viewModelScope.launch {
+            mutableState.update { it.copy(loading = true, error = null) }
+            try {
+                val forwarded = repository.forward(message.conversationId, message.id, conversation.id)
+                state.value.user?.id?.let { offline.saveMessages(it, listOf(forwarded)) }
+                mutableState.update { it.copy(forwardingMessage = null) }
+                openChat(conversation)
+            } catch (error: Exception) {
+                report(error)
+            } finally {
+                mutableState.update { it.copy(loading = false) }
+            }
+        }
+    }
+
     fun showProfile(id: String) {
         stopTyping()
         profileReturn = state.value.screen
@@ -621,10 +771,35 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
         if (profileReturn == Screen.CHATS) loadChats()
     }
 
-    fun saveProfile(name: String, bio: String) {
+    fun saveProfile(username: String, name: String, bio: String, avatarPreset: Int?, phoneNumber: String?) {
         if (state.value.loading) return
         navigate(Screen.PROFILE) {
-            val user = repository.updateProfile(name.trim(), bio.trim())
+            val user = repository.updateProfile(username.trim(), name.trim(), bio.trim(), avatarPreset, phoneNumber)
+            updateUsers { if (it.id == user.id) user else it }
+            mutableState.update { if (it.screen == Screen.PROFILE) it.copy(profile = user) else it }
+        }
+    }
+
+    fun uploadAvatar(uri: Uri) {
+        if (state.value.loading) return
+        navigate(Screen.PROFILE) {
+            mutableState.update { it.copy(transferring = true, transferProgress = 0f) }
+            try {
+                val user = repository.uploadAvatar(context, uri) { progress ->
+                    mutableState.update { it.copy(transferProgress = progress) }
+                }
+                updateUsers { if (it.id == user.id) user else it }
+                mutableState.update { if (it.screen == Screen.PROFILE) it.copy(profile = user) else it }
+            } finally {
+                mutableState.update { it.copy(transferring = false, transferProgress = 0f) }
+            }
+        }
+    }
+
+    fun removeAvatar() {
+        if (state.value.loading) return
+        navigate(Screen.PROFILE) {
+            val user = repository.removeAvatar()
             updateUsers { if (it.id == user.id) user else it }
             mutableState.update { if (it.screen == Screen.PROFILE) it.copy(profile = user) else it }
         }
@@ -634,11 +809,11 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
         mutableState.update { it.copy(showArchived = !it.showArchived) }
     }
 
-    fun setPreferences(muted: Boolean? = null, archived: Boolean? = null) {
+    fun setPreferences(muteForMinutes: Int? = null, archived: Boolean? = null) {
         val chat = state.value.conversation ?: return
         viewModelScope.launch {
             try {
-                applyChat(repository.preferences(chat.id, muted, archived))
+                applyChat(repository.preferences(chat.id, muteForMinutes, archived))
             } catch (error: Exception) { report(error) }
         }
     }
@@ -819,7 +994,7 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
             is HttpException -> when (error.code()) {
                 401 -> "Invalid credentials or expired session."
                 403 -> "You do not have access."
-                409 -> "That username or email is already in use."
+                409 -> "That username, email address, or phone number is already in use."
                 400 -> "Check the information and try again."
                 429 -> "Too many attempts. Try again later."
                 else -> "Server error (${error.code()}). Try again."

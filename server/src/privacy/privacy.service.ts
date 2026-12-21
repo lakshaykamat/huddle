@@ -56,17 +56,19 @@ export class PrivacyService {
     if (!user || !await verifyPassword(password, user.passwordHash)) throw new UnauthorizedException('Invalid password');
     const chats = await this.conversations.find({ $or: [{ userA: userId }, { userB: userId }] });
     const ids = chats.map(chat => chat._id);
+    const avatarFileId = user.avatarFileId;
     const peers = chats.map(chat => String(chat.userA) === userId ? String(chat.userB) : String(chat.userA));
     // Removing the user first immediately invalidates all access tokens.
     await this.users.deleteOne({ _id: userId });
-    const attachments = await this.messages.find({ conversationId: { $in: ids }, 'attachment.key': { $exists: true } });
+    const attachments = await this.messages.find({ conversationId: { $in: ids }, 'attachment.fileId': { $exists: true } });
     await Promise.all([
       this.messages.deleteMany({ conversationId: { $in: ids } }),
       this.conversations.deleteMany({ _id: { $in: ids } }),
       this.refreshTokens.deleteMany({ userId }),
       this.devices.deleteMany({ userId }),
       this.users.updateMany({ blockedUserIds: userId }, { $pull: { blockedUserIds: userId } }),
-      ...attachments.map(message => this.storage.remove(message.attachment!.key)),
+      ...(avatarFileId ? [this.storage.remove(avatarFileId)] : []),
+      ...attachments.map(message => this.storage.remove(message.attachment!.fileId)),
     ]);
     this.events.publish(peers, { userId, conversationIds: ids.map(String) }, 'account:deleted');
   }

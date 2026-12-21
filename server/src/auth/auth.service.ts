@@ -20,32 +20,34 @@ export class AuthService {
 
   async register(dto: RegisterDto) {
     const passwordHash = await hashPassword(dto.password);
-    const email = dto.email?.trim().toLowerCase();
-    const base = (email?.split('@')[0] ?? 'user').replace(/[^a-z0-9_]/g, '_').slice(0, 30);
+    const email = dto.email.trim().toLowerCase();
+    const base = email.split('@')[0].replace(/[^a-z0-9_]/g, '_').slice(0, 30);
     const seed = base.length >= 3 ? base : 'user';
+    const displayName = dto.displayName?.trim() || displayNameFromEmail(email);
     for (let attempt = 0; attempt < 5; attempt++) {
-      const username = dto.username?.toLowerCase() ??
-        (attempt === 0 ? seed : seed.slice(0, 21) + '_' + randomBytes(4).toString('hex'));
+      const username = attempt === 0 ? seed : seed.slice(0, 21) + '_' + randomBytes(4).toString('hex');
       try {
         const user = await this.users.create({
-          username, email, displayName: dto.displayName, bio: dto.bio,
+          username, email, displayName,
+          ...(dto.phoneNumber ? { phoneNumber: dto.phoneNumber } : {}),
           avatarPreset: dto.avatarPreset ?? randomInt(5), passwordHash,
         });
         return this.createSession(user._id.toString());
       } catch (error) {
         if (!isDuplicateKey(error)) throw error;
         const key = (error as { keyPattern?: Record<string, unknown> }).keyPattern;
-        if (dto.username || !key?.username) throw new ConflictException('Username or email already exists');
+        if (key?.email || await this.users.exists({ email })) throw new ConflictException('Email is already registered');
+        if (key?.phoneNumber || (dto.phoneNumber && await this.users.exists({ phoneNumber: dto.phoneNumber })))
+          throw new ConflictException('Phone number is already registered');
+        if (key && !key.username) throw new ConflictException('Could not create account');
       }
     }
     throw new ConflictException('Could not generate a unique username. Please try again.');
   }
 
   async login(dto: LoginDto) {
-    const identifier = dto.identifier.trim().toLowerCase();
-    const user = await this.users.findOne({
-      $or: [{ username: identifier }, { email: identifier }],
-    }).select('+passwordHash');
+    const email = dto.email.trim().toLowerCase();
+    const user = await this.users.findOne({ email }).select('+passwordHash');
     if (!user || !await verifyPassword(dto.password, user.passwordHash)) {
       throw new UnauthorizedException('Invalid credentials');
     }
@@ -94,6 +96,12 @@ export class AuthService {
     });
     return { accessToken, refreshToken };
   }
+}
+
+function displayNameFromEmail(email: string): string {
+  const localPart = email.split('@')[0];
+  const readable = localPart.replace(/[._+-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return (readable || 'Huddle user').slice(0, 80);
 }
 
 export function isDuplicateKey(error: unknown): boolean {

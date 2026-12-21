@@ -1,7 +1,27 @@
 import { Transform } from 'class-transformer';
-import { IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
+import { IsInt, IsOptional, IsString, Length, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 
 export class UpdateProfileDto {
+  @IsOptional()
+  @ValidateIf((_object, value) => value !== '')
+  @IsString()
+  @Transform(({ value }) => typeof value === 'string' ? value.replace(/[\s().-]/g, '') : value)
+  @Matches(/^\+[1-9]\d{7,14}$/)
+  phoneNumber?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(4)
+  avatarPreset?: number;
+
+  @IsOptional()
+  @IsString()
+  @Transform(({ value }) => typeof value === 'string' ? value.trim().toLowerCase() : value)
+  @Length(3, 30)
+  @Matches(/^[a-z0-9_]+$/)
+  username?: string;
+
   @IsOptional()
   @IsString()
   @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)

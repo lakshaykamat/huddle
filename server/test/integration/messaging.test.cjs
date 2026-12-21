@@ -5,6 +5,7 @@ const { once } = require('node:events');
 const { randomUUID } = require('node:crypto');
 const net = require('node:net');
 const mongoose = require('mongoose');
+const sharp = require('sharp');
 const { io } = require('socket.io-client');
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -77,37 +78,149 @@ test('two users exchange messages securely and retain history after restart', { 
     return socket;
   }
 
+  async function upload(token, conversationId, contents, expected = 201) {
+    const form = new FormData();
+    form.append('file', new Blob([contents], { type: 'text/plain' }), 'note.txt');
+    form.append('text', 'file attached');
+    const response = await fetch(base + '/conversations/' + conversationId + '/messages/attachment', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form,
+    });
+    const data = await response.json();
+    assert.equal(response.status, expected, JSON.stringify(data));
+    return data;
+  }
+
+  async function download(token, conversationId, messageId, expected = 200) {
+    const response = await fetch(base + '/conversations/' + conversationId + '/messages/' + messageId + '/attachment', {
+      headers: { Authorization: 'Bearer ' + token },
+    });
+    assert.equal(response.status, expected);
+    return response;
+  }
+
+  async function uploadAvatar(token, bytes, mimeType = 'image/png', expected = 200) {
+    const form = new FormData();
+    form.append('file', new Blob([bytes], { type: mimeType }), 'avatar.' + mimeType.split('/')[1]);
+    const response = await fetch(base + '/users/me/avatar', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form,
+    });
+    const data = await response.json();
+    assert.equal(response.status, expected, JSON.stringify(data));
+    return data;
+  }
+
   try {
     await start();
     const register = (username) => request('POST', '/auth/register', null, {
-      username, email: username + '@example.test', displayName: username, password: 'password123',
+      email: username + '@example.test', displayName: username, password: 'password123',
     }, 201);
     const alice = await register('alice');
     const bob = await register('bob');
     const outsider = await register('outsider');
+    const phoneUser = await request('POST', '/auth/register', null, {
+      email: 'phone@example.test', displayName: 'Phone user', password: 'password123', phoneNumber: '+1 (415) 555-2671',
+    }, 201);
+    assert.equal((await request('GET', '/users/me', phoneUser.accessToken)).phoneNumber, '+14155552671');
     await request('POST', '/auth/register', null, {
-      username: 'ALICE', displayName: 'Alice', password: 'password123',
+      email: 'phone-duplicate@example.test', password: 'password123', phoneNumber: '+14155552671',
     }, 409);
-    await request('POST', '/auth/login', null, { identifier: 'alice', password: 'wrong' }, 401);
-    await request('POST', '/auth/login', null, { identifier: 'alice', password: 'password123' });
-    await request('POST', '/auth/login', null, { identifier: 'alice@example.test', password: 'password123' });
+    await request('POST', '/auth/register', null, {
+      email: 'phone-invalid@example.test', password: 'password123', phoneNumber: '4155552671',
+    }, 400);
+    const matches = await request('POST', '/users/contacts/match', alice.accessToken,
+      { phoneNumbers: ['+14155552671', '+14155552671', '+19999999999'] }, 201);
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0].id, (await request('GET', '/users/me', phoneUser.accessToken)).id);
+    assert.equal(matches[0].phoneNumber, undefined);
+    await request('POST', '/users/contacts/match', alice.accessToken, { phoneNumbers: ['4155552671'] }, 400);
+    await request('POST', '/users/contacts/match', alice.accessToken,
+      { phoneNumbers: Array(501).fill('+14155552671') }, 400);
+    const changedPhone = await request('PATCH', '/users/me', phoneUser.accessToken,
+      { phoneNumber: '+1 (650) 555-0101' });
+    assert.equal(changedPhone.phoneNumber, '+16505550101');
+    const clearedPhone = await request('PATCH', '/users/me', phoneUser.accessToken, { phoneNumber: '' });
+    assert.equal(clearedPhone.phoneNumber, null);
+    const generated = await request('POST', '/auth/register', null, {
+      email: 'Casey.River+chat@example.test', password: 'password123',
+    }, 201);
+    const generatedUser = await request('GET', '/users/me', generated.accessToken);
+    assert.equal(generatedUser.username, 'casey_river_chat');
+    assert.equal(generatedUser.displayName, 'Casey River chat');
+    assert.equal(generatedUser.email, undefined);
+    const collision = await request('POST', '/auth/register', null, {
+      email: 'alice@another.test', password: 'password123',
+    }, 201);
+    const collisionUser = await request('GET', '/users/me', collision.accessToken);
+    assert.notEqual(collisionUser.username, 'alice');
+    assert.match(collisionUser.username, /^alice_[a-f0-9]{8}$/);
+    await request('POST', '/auth/register', null, {
+      email: 'ALICE@EXAMPLE.TEST', displayName: 'Alice', password: 'password123',
+    }, 409);
+    await request('POST', '/auth/register', null, {
+      username: 'legacy', displayName: 'Legacy', password: 'password123',
+    }, 400);
+    await request('POST', '/auth/login', null, { email: 'alice@example.test', password: 'wrong' }, 401);
+    await request('POST', '/auth/login', null, { email: 'ALICE@EXAMPLE.TEST', password: 'password123' });
+    await request('POST', '/auth/login', null, { email: 'alice', password: 'password123' }, 400);
     await request('GET', '/users/me', null, null, 401);
     const me = await request('GET', '/users/me', alice.accessToken);
     assert.equal(me.username, 'alice');
+    assert.equal(me.email, undefined);
     assert.equal(me.passwordHash, undefined);
+    assert.ok(me.avatarPreset >= 0 && me.avatarPreset <= 4);
+    const picture = await sharp({ create: { width: 1200, height: 800, channels: 3, background: '#b7a2d3' } }).png().toBuffer();
+    const withAvatar = await uploadAvatar(alice.accessToken, picture);
+    assert.match(withAvatar.avatarFileId, /^[a-f0-9]{24}$/);
+    const avatarResponse = await fetch(base + '/users/' + me.id + '/avatar', {
+      headers: { Authorization: 'Bearer ' + bob.accessToken },
+    });
+    assert.equal(avatarResponse.status, 200);
+    assert.equal(avatarResponse.headers.get('content-type'), 'image/webp');
+    const processed = await sharp(Buffer.from(await avatarResponse.arrayBuffer())).metadata();
+    assert.deepEqual([processed.width, processed.height, processed.format], [512, 512, 'webp']);
+    await uploadAvatar(alice.accessToken, picture, 'image/jpeg', 400);
+    const removedByPreset = await request('PATCH', '/users/me', alice.accessToken,
+      { username: 'alice', displayName: 'Alice', bio: '', avatarPreset: (withAvatar.avatarPreset + 1) % 5 });
+    assert.equal(removedByPreset.avatarFileId, undefined);
+    assert.equal((await fetch(base + '/users/' + me.id + '/avatar', {
+      headers: { Authorization: 'Bearer ' + bob.accessToken },
+    })).status, 404);
+    const custom = await uploadAvatar(alice.accessToken, picture);
+    const removed = await request('DELETE', '/users/me/avatar', alice.accessToken);
+    assert.equal(removed.avatarFileId, undefined);
+    assert.equal((await fetch(base + '/users/' + me.id + '/avatar', {
+      headers: { Authorization: 'Bearer ' + bob.accessToken },
+    })).status, 404);
+    assert.ok(custom.avatarFileId);
+    assert.equal((await fetch(base + '/users/' + me.id + '/avatar')).status, 401);
     const found = await request('GET', '/users/search?q=bo', alice.accessToken);
     assert.equal(found.length, 1);
     assert.equal(found[0].username, 'bob');
     const conversation = await request('POST', '/conversations', alice.accessToken, { userId: found[0].id }, 201);
     const same = await request('POST', '/conversations', bob.accessToken, { userId: me.id }, 201);
     assert.equal(same.id, conversation.id);
+    const updated = await request('PATCH', '/users/me', alice.accessToken, { username: 'alice_new' });
+    assert.equal(updated.username, 'alice_new');
+    assert.equal(updated.id, me.id);
+    await request('PATCH', '/users/me', bob.accessToken, { username: 'alice_new' }, 409);
+    await request('PATCH', '/users/me', bob.accessToken, { username: 'bad-name' }, 400);
+    const renamedSearch = await request('GET', '/users/search?q=alice_new', bob.accessToken);
+    assert.equal(renamedSearch.length, 1);
+    assert.equal(renamedSearch[0].id, me.id);
     const list = await request('GET', '/conversations', bob.accessToken);
     assert.equal(list[0].otherUser.id, me.id);
+    assert.equal(list[0].otherUser.username, 'alice_new');
     const path = '/conversations/' + conversation.id + '/messages';
     await request('GET', path, outsider.accessToken, null, 403);
     await request('POST', path, outsider.accessToken, { text: 'intrusion' }, 403);
     await request('POST', path, alice.accessToken, { text: '   ' }, 400);
     await request('GET', path + '?limit=0', alice.accessToken, null, 400);
+    await upload(outsider.accessToken, conversation.id, 'no', 403);
+    const attachmentMessage = await upload(alice.accessToken, conversation.id, 'persisted attachment');
+    assert.equal(attachmentMessage.attachment.name, 'note.txt');
+    assert.equal(attachmentMessage.attachment.size, Buffer.byteLength('persisted attachment'));
+    await download(outsider.accessToken, conversation.id, attachmentMessage.id, 403);
+    assert.equal(await (await download(bob.accessToken, conversation.id, attachmentMessage.id)).text(), 'persisted attachment');
 
     const invalid = io(base, { auth: { token: 'invalid' }, forceNew: true, reconnection: false });
     sockets.push(invalid);
@@ -153,7 +266,16 @@ test('two users exchange messages securely and retain history after restart', { 
     await stop();
     await start();
     const history = await request('GET', path, bob.accessToken);
-    assert.deepEqual(history.items.map((message) => message.text), ['Hello Alice', 'Hello Bob']);
+    assert.deepEqual(history.items.map((message) => message.text), ['file attached', 'Hello Alice', 'Hello Bob']);
+    assert.equal(await (await download(bob.accessToken, conversation.id, attachmentMessage.id)).text(), 'persisted attachment');
+    await request('DELETE', path + '/' + attachmentMessage.id, alice.accessToken, null, 200);
+    await download(bob.accessToken, conversation.id, attachmentMessage.id, 404);
+    const deletedAccountAvatar = await uploadAvatar(generated.accessToken, picture);
+    await request('DELETE', '/privacy/account', generated.accessToken, { password: 'password123' }, 204);
+    assert.equal((await fetch(base + '/users/' + generatedUser.id + '/avatar', {
+      headers: { Authorization: 'Bearer ' + bob.accessToken },
+    })).status, 404);
+    assert.ok(deletedAccountAvatar.avatarFileId);
   } finally {
     for (const socket of sockets) socket.disconnect();
     await stop();

@@ -4,7 +4,6 @@ export interface Environment {
   JWT_SECRET: string;
   FCM_ENABLED: string;
   FCM_PROJECT_ID?: string;
-  ATTACHMENT_DIR?: string;
 }
 
 export function validateEnvironment(values: Record<string, unknown>): Environment {
@@ -26,6 +25,5 @@ export function validateEnvironment(values: Record<string, unknown>): Environmen
   return {
     PORT: port, MONGODB_URI: uri, JWT_SECRET: secret, FCM_ENABLED: fcm,
     FCM_PROJECT_ID: values.FCM_PROJECT_ID ? String(values.FCM_PROJECT_ID) : undefined,
-    ATTACHMENT_DIR: values.ATTACHMENT_DIR ? String(values.ATTACHMENT_DIR) : undefined,
   };
 }

@@ -25,11 +25,11 @@ export class Conversation {
   @Prop({ type: Date })
   readAtB?: Date;
 
-  @Prop({ default: false })
-  mutedA!: boolean;
+  @Prop({ type: Date })
+  mutedUntilA?: Date;
 
-  @Prop({ default: false })
-  mutedB!: boolean;
+  @Prop({ type: Date })
+  mutedUntilB?: Date;
 
   @Prop({ default: false })
   archivedA!: boolean;

@@ -8,8 +8,11 @@ export class User {
   @Prop({ required: true, trim: true, lowercase: true, unique: true })
   username!: string;
 
-  @Prop({ trim: true, lowercase: true })
-  email?: string;
+  @Prop({ required: true, trim: true, lowercase: true })
+  email!: string;
+
+  @Prop({ type: String, sparse: true })
+  phoneNumber?: string;
 
   @Prop({ required: true, trim: true })
   displayName!: string;
@@ -19,6 +22,9 @@ export class User {
 
   @Prop({ type: Number, min: 0, max: 4 })
   avatarPreset?: number;
+
+  @Prop({ type: String })
+  avatarFileId?: string;
 
   @Prop({ required: true, select: false })
   passwordHash!: string;
@@ -31,4 +37,5 @@ export class User {
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);
-UserSchema.index({ email: 1 }, { unique: true, sparse: true });
+UserSchema.index({ email: 1 }, { unique: true });
+UserSchema.index({ phoneNumber: 1 }, { unique: true, sparse: true });

@@ -45,14 +45,15 @@ Send JSON bodies with `Content-Type: application/json`. Protected endpoints requ
 
 | Method | Path | Body or query |
 | --- | --- | --- |
-| POST | `/auth/register` | `{"username":"alice","displayName":"Alice","password":"password123","email":"alice@example.com","bio":"Hello"}` |
-| POST | `/auth/login` | `{"identifier":"alice","password":"password123"}` |
+| POST | `/auth/register` | `{"email":"alice@example.com","displayName":"Alice","password":"password123","avatarPreset":2}` |
+| POST | `/auth/login` | `{"email":"alice@example.com","password":"password123"}` |
 | POST | `/auth/refresh` | `{"refreshToken":"..."}` |
 | POST | `/auth/logout` | `{"refreshToken":"..."}` |
 | GET | `/users/me` | Current public profile |
-| PATCH | `/users/me` | Optional `displayName` and `bio` |
+| PATCH | `/users/me` | Optional `username`, `displayName`, `bio`, `phoneNumber`, and `avatarPreset` |
 | GET | `/users/:id` | Public profile and presence |
 | GET | `/users/search?q=ali` | Username prefix, up to 20 results |
+| POST | `/users/contacts/match` | Match up to 500 E.164 numbers; returns only matched public profiles |
 | POST | `/conversations` | `{"userId":"..."}` |
 | GET | `/conversations` | Current user's conversations |
 | POST | `/conversations/:id/messages` | `{"text":"Hello","replyTo":"optional message ID"}` |
@@ -61,7 +62,7 @@ Send JSON bodies with `Content-Type: application/json`. Protected endpoints requ
 | PATCH | `/conversations/:id/messages/:messageId` | `{"text":"Updated"}` |
 | DELETE | `/conversations/:id/messages/:messageId` | No body |
 
-Registration accepts optional email and bio. Usernames are case-insensitive and contain 3–30 letters, digits, or underscores. Login accepts a username or email. Registration, login, and refresh return `accessToken` and `refreshToken`. Refresh rotates the token. Logout revokes the supplied refresh token. Existing access tokens remain valid until their 15-minute expiry. Refresh tokens expire after 30 days.
+Registration requires an email and password, plus the display name and optional preset picture collected during onboarding. Emails are trimmed and lowercased, and each account has a unique email. The server generates a unique username from the email's local part; usernames contain 3–30 letters, digits, or underscores. Login accepts email and password only. Registration, login, and refresh return `accessToken` and `refreshToken`. Refresh rotates the token. Logout revokes the supplied refresh token. Access tokens remain valid until their 15-minute expiry. Refresh tokens expire after 30 days. There are no deployed accounts without email, so no account migration is needed.
 
 Conversation creation returns the existing conversation for the same pair when one exists. Messages contain `id`, `conversationId`, `senderId`, `text`, and `createdAt`. History returns `{"items":[...],"nextCursor":"..."}` newest first. Pass `nextCursor` as `before` to load older messages. A null cursor marks the end.
 
@@ -85,7 +86,9 @@ Use HTTPS/WSS, a strong private JWT secret, and a secured MongoDB instance in de
 
 ## Attachments and notifications
 
-Attachments are stored on the server filesystem under `ATTACHMENT_DIR` (default `attachment-data` relative to the working directory). Mount and back up this directory alongside MongoDB in deployment. Do not expose it as a static directory. Each message supports one file up to 25 MB. Supported formats include JPEG, PNG, GIF, WebP, MP4, WebM, PDF, UTF-8 text, DOCX, XLSX, PPTX, M4A, Ogg and MP3.
+Attachments are stored in the `attachments` GridFS bucket in the configured MongoDB database. GridFS stores each upload as chunks and file metadata; message documents keep the GridFS file ID, sanitized name, MIME type, size, and attachment kind. Uploads stream into GridFS and are limited to one file of up to 25 MB. Supported formats include JPEG, PNG, GIF, WebP, MP4, WebM, PDF, UTF-8 text, DOCX, XLSX, PPTX, M4A, Ogg and MP3.
+
+Back up MongoDB with its GridFS collections (`attachments.files` and `attachments.chunks`) together with the message collection. A consistent database backup preserves attachment references and file data. Restore all of these collections from the same backup point; no separate attachment filesystem backup is required.
 
 Upload with multipart form data to `POST /conversations/:id/messages/attachment` using the `file` field and optional `text` and `replyTo` fields. Download with an authenticated request to `GET /conversations/:id/messages/:messageId/attachment`. Both routes require conversation membership.
 
@@ -93,10 +96,12 @@ For push delivery, enable the Firebase Cloud Messaging API in your Firebase proj
 
 ## Offline sync and privacy
 
+Contact matching accepts a short-lived request body of at most 500 international E.164 phone numbers. The server queries registered phone numbers in MongoDB and returns only matched public profiles; submitted address-book numbers are not persisted or logged. Phone numbers are private account data: only the account owner receives their own number from `/users/me`. Use HTTPS in production.
+
 Text and attachment sends accept an optional UUID `clientId`. Reusing it for the same sender and conversation returns the original message. The unique index prevents concurrent retries from inserting duplicates.
 
 Use `GET /conversations/:id/messages/sync` with an optional ISO `since` timestamp and the returned `nextCursor` for subsequent pages. Each response includes `syncedAt`. Save the first page's timestamp after all pages have been applied. The server overlaps the timestamp by five seconds to accommodate concurrent changes. Results include edits and deletion tombstones.
 
-Use `PATCH /conversations/:id/preferences` with `muted` or `archived` booleans for the current user. Muting suppresses push notifications. Archiving changes the user's chat list. Blocking through `POST /privacy/blocked/:id` prevents new messages, edits, typing and read receipts in either direction. Existing history remains available. Use `GET /privacy/blocked` and `DELETE /privacy/blocked/:id` to list and remove blocks.
+Use `PATCH /conversations/:id/preferences` with `muteForMinutes` or `archived` for the current user. `muteForMinutes` accepts `60`, `480`, `1440`, or `10080`; send `0` to turn notifications back on. Conversation responses include the active `mutedUntil` timestamp or `null`. A mute suppresses push notifications until it expires. Archiving changes the user's chat list. Blocking through `POST /privacy/blocked/:id` prevents new messages, edits, typing and read receipts in either direction. Existing history remains available. Use `GET /privacy/blocked` and `DELETE /privacy/blocked/:id` to list and remove blocks.
 
 `DELETE /privacy/account` accepts a JSON `password` and permanently removes the account, its conversations and their messages and attachments for both participants. This also revokes refresh tokens and removes device registrations.

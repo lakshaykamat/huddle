@@ -2,6 +2,7 @@ package com.example.huddle.data
 
 import com.example.huddle.BuildConfig
 import android.content.Context
+import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -21,6 +22,9 @@ class Repository private constructor(private val store: SessionStore) {
         .addConverterFactory(GsonConverterFactory.create())
         .build().create(HuddleApi::class.java)
     private val refreshLock = Mutex()
+    private val avatarCache = object : LinkedHashMap<String, ByteArray>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?) = size > 100
+    }
     var session: Session? = store.read()
         private set
 
@@ -29,11 +33,9 @@ class Repository private constructor(private val store: SessionStore) {
         session = value
     }
 
-    suspend fun login(identifier: String, password: String) = save(api.login(LoginRequest(identifier, password)))
-    suspend fun register(username: String, name: String, password: String) =
-        save(api.register(RegisterRequest(username, name, password)))
-    suspend fun registerEmail(email: String, name: String, password: String, avatarPreset: Int) =
-        save(api.register(RegisterRequest(null, name, password, email, avatarPreset)))
+    suspend fun login(email: String, password: String) = save(api.login(LoginRequest(email.trim(), password)))
+    suspend fun registerEmail(email: String, password: String, avatarPreset: Int, phoneNumber: String?) =
+        save(api.register(RegisterRequest(email.trim(), password, avatarPreset, phoneNumber?.trim()?.takeIf(String::isNotEmpty))))
 
     suspend fun refreshToken(previous: String): String = refreshLock.withLock {
         val current = session ?: throw SessionExpired()
@@ -64,21 +66,44 @@ class Repository private constructor(private val store: SessionStore) {
 
     suspend fun me() = authorized { api.me(it) }
     suspend fun search(query: String) = authorized { api.search(it, query) }
+    suspend fun matchContacts(phoneNumbers: List<String>) = authorized { api.matchContacts(it, MatchContactsRequest(phoneNumbers)) }
     suspend fun conversations() = authorized { api.conversations(it) }
     suspend fun createConversation(id: String) = authorized { api.createConversation(it, CreateConversation(id)) }
     suspend fun messages(id: String, before: String? = null) = authorized { api.messages(it, id, before) }
+    suspend fun searchMessages(id: String, query: String, before: String? = null) =
+        authorized { api.searchMessages(it, id, query, before) }
+    suspend fun messageContext(id: String, messageId: String) = authorized { api.messageContext(it, id, messageId) }
     suspend fun send(id: String, text: String, replyTo: String? = null, clientId: String? = null) =
         authorized { api.send(it, id, SendMessage(text, replyTo, clientId)) }
     suspend fun read(id: String, messageId: String) = authorized { api.read(it, id, ReadMessage(messageId)) }
+    suspend fun react(id: String, messageId: String, emoji: String) =
+        authorized { api.react(it, id, messageId, ToggleReaction(emoji)) }
+    suspend fun forward(sourceId: String, messageId: String, targetId: String) =
+        authorized { api.forward(it, sourceId, messageId, ForwardMessage(targetId)) }
     suspend fun edit(id: String, messageId: String, text: String) =
         authorized { api.edit(it, id, messageId, EditMessage(text)) }
     suspend fun remove(id: String, messageId: String) = authorized { api.remove(it, id, messageId) }
     suspend fun profile(id: String) = authorized { api.profile(it, id) }
-    suspend fun updateProfile(name: String, bio: String) = authorized { api.updateProfile(it, UpdateProfile(name, bio)) }
+    suspend fun updateProfile(username: String, name: String, bio: String, avatarPreset: Int?, phoneNumber: String?) = authorized {
+        api.updateProfile(it, UpdateProfile(username, name, bio, avatarPreset, phoneNumber))
+    }
+    suspend fun uploadAvatar(context: Context, uri: Uri, progress: (Float) -> Unit) = authorized { auth ->
+        val file = AttachmentTransfer(context).describe(uri)
+        require(file.mimeType in setOf("image/jpeg", "image/png", "image/webp")) { "Choose a JPEG, PNG, or WebP image" }
+        require(file.size <= 5L * 1024 * 1024) { "Profile pictures must be 5 MB or smaller" }
+        api.uploadAvatar(auth, AttachmentTransfer(context).part(file, progress))
+    }
+    suspend fun removeAvatar() = authorized { api.removeAvatar(it) }
+    suspend fun avatar(userId: String, fileId: String): ByteArray {
+        synchronized(avatarCache) { avatarCache[fileId]?.let { return it } }
+        val bytes = authorized { api.avatar(it, userId).use { body -> body.bytes() } }
+        synchronized(avatarCache) { avatarCache[fileId] = bytes }
+        return bytes
+    }
     suspend fun registerDevice(token: String) = authorized { api.registerDevice(it, DeviceToken(token)) }
     suspend fun sync(id: String, since: String?, cursor: String?) = authorized { api.sync(it, id, since, cursor) }
-    suspend fun preferences(id: String, muted: Boolean? = null, archived: Boolean? = null) =
-        authorized { api.preferences(it, id, ConversationPreferences(muted, archived)) }
+    suspend fun preferences(id: String, muteForMinutes: Int? = null, archived: Boolean? = null) =
+        authorized { api.preferences(it, id, ConversationPreferences(muteForMinutes, archived)) }
     suspend fun blocked() = authorized { api.blocked(it) }
     suspend fun block(id: String) = authorized { api.block(it, id) }
     suspend fun unblock(id: String) = authorized { api.unblock(it, id) }

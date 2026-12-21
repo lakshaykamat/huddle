@@ -1,16 +1,17 @@
-import { IsEmail, IsInt, IsOptional, IsString, Length, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { IsEmail, IsInt, IsOptional, IsString, Length, Matches, Max, MaxLength, Min } from 'class-validator';
 import { Transform } from 'class-transformer';
 
 export class RegisterDto {
-  @ValidateIf(value => value.email === undefined || value.username !== undefined)
-  @IsString()
-  @Matches(/^[a-zA-Z0-9_]{3,30}$/)
-  username?: string;
-
-  @ValidateIf(value => value.username === undefined || value.email !== undefined)
+  @Transform(({ value }) => typeof value === 'string' ? value.trim().toLowerCase() : value)
   @IsEmail()
   @MaxLength(254)
-  email?: string;
+  email!: string;
+
+  @IsOptional()
+  @IsString()
+  @Transform(({ value }) => typeof value === 'string' ? value.replace(/[\s().-]/g, '') : value)
+  @Matches(/^\+[1-9]\d{7,14}$/, { message: 'Phone number must be in international E.164 format' })
+  phoneNumber?: string;
 
   @IsOptional()
   @IsInt()
@@ -18,16 +19,11 @@ export class RegisterDto {
   @Max(4)
   avatarPreset?: number;
 
+  @IsOptional()
   @IsString()
   @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @Length(1, 80)
-  @Matches(/\S/)
-  displayName!: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(300)
-  bio?: string;
+  displayName?: string;
 
   @IsString()
   @Length(8, 128)
@@ -35,9 +31,10 @@ export class RegisterDto {
 }
 
 export class LoginDto {
-  @IsString()
-  @Length(1, 254)
-  identifier!: string;
+  @Transform(({ value }) => typeof value === 'string' ? value.trim().toLowerCase() : value)
+  @IsEmail()
+  @MaxLength(254)
+  email!: string;
 
   @IsString()
   @Length(1, 128)

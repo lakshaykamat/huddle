@@ -29,7 +29,7 @@ class MessagingFlowTest {
             .client(OkHttpClient())
             .addConverterFactory(GsonConverterFactory.create()).build().create(HuddleApi::class.java)
         val bobSession = runBlocking {
-            api.register(RegisterRequest(bob, "Bob", "password123"))
+            api.register(RegisterRequest("$bob@example.com", "password123", 0))
         }
 
         // Sign out any session left by a previous manual run.
@@ -42,7 +42,6 @@ class MessagingFlowTest {
         compose.onNodeWithText("Continue").performClick()
         compose.onNodeWithText("Password").performTextInput("password123")
         compose.onNodeWithText("Continue").performClick()
-        compose.onNodeWithText("Display name").performTextInput("Alice")
         compose.onNodeWithText("Create account").performClick()
         waitFor("Search people...")
         compose.onNodeWithText("Search people...").performClick()
