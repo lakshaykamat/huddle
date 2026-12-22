@@ -4,19 +4,12 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-val localUrl = providers.gradleProperty("huddleLocalUrl").orElse("http://10.0.2.2:3000/").get()
-val deployedUrl = providers.gradleProperty("huddleDeployedUrl").orElse("https://example.invalid/").get()
 fun firebaseSetting(name: String) = providers.gradleProperty(name).orElse("").get()
 val firebaseProject = firebaseSetting("huddleFirebaseProjectId")
 val firebaseApp = firebaseSetting("huddleFirebaseAppId")
 val firebaseKey = firebaseSetting("huddleFirebaseApiKey")
 val firebaseSender = firebaseSetting("huddleFirebaseSenderId")
 val firebaseConfigured = listOf(firebaseProject, firebaseApp, firebaseKey, firebaseSender).all { it.isNotBlank() }
-require(localUrl.endsWith("/")) { "huddleLocalUrl must end with /" }
-require(deployedUrl.startsWith("https://") && deployedUrl.endsWith("/")) {
-    "huddleDeployedUrl must use HTTPS and end with /"
-}
-
 android {
     namespace = "com.example.huddle"
     compileSdk = 37
@@ -34,14 +27,6 @@ android {
         buildConfigField("String", "FIREBASE_API_KEY", "\"$firebaseKey\"")
         buildConfigField("String", "FIREBASE_SENDER_ID", "\"$firebaseSender\"")
     }
-    buildTypes {
-        debug {
-            buildConfigField("String", "BASE_URL", "\"$localUrl\"")
-        }
-        release {
-            buildConfigField("String", "BASE_URL", "\"$deployedUrl\"")
-        }
-    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
@@ -56,6 +41,7 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

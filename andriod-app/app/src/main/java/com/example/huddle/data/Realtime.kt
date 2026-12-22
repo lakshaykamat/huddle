@@ -2,7 +2,6 @@ package com.example.huddle.data
 
 import android.os.Handler
 import android.os.Looper
-import com.example.huddle.BuildConfig
 import com.google.gson.Gson
 import io.socket.client.IO
 import io.socket.client.Socket
@@ -31,7 +30,7 @@ class Realtime(
             .setForceNew(true)
             .setAuth(mapOf("token" to token))
             .build()
-        val client = IO.socket(BuildConfig.BASE_URL, options)
+        val client = IO.socket(BackendConfig.baseUrl, options)
         socket = client
         fun dispatch(action: () -> Unit) {
             main.post { if (socket === client) action() }

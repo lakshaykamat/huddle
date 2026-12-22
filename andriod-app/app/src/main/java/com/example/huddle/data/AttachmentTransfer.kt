@@ -72,6 +72,7 @@ class AttachmentTransfer(private val context: Context) {
                             while (true) {
                                 val count = input.read(buffer)
                                 if (count < 0) break
+                                require(received + count <= MAX_BYTES) { "File exceeds 25 MB" }
                                 output.write(buffer, 0, count)
                                 received += count
                                 if (attachment.size > 0) progress((received.toFloat() / attachment.size).coerceIn(0f, 1f))

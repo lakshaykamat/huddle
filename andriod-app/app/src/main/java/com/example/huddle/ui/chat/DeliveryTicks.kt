@@ -1,4 +1,4 @@
-package com.example.huddle.ui
+package com.example.huddle.ui.chat
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size

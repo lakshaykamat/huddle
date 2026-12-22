@@ -1,6 +1,7 @@
 package com.example.huddle.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -17,6 +18,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.example.huddle.data.User
 
@@ -29,19 +32,22 @@ private val outline = Color(0xFF211C28)
 
 @Composable
 internal fun HuddleLogo(modifier: Modifier = Modifier.size(36.dp)) {
-    Canvas(modifier) {
-        scale(size.width / 48, size.height / 48, pivot = Offset.Zero) {
-            val silhouette = "M8 17 C2 12 5 4 11 4 C15 4 17 6 18 8 C22 6 28 6 32 8 C34 4 38 3 42 6 C46 9 46 14 42 18 C47 29 40 41 24 42 C19 43 16 42 13 41 L6 45 Q5 43 8 36 C3 30 3 23 8 17Z"
-            fill(silhouette, Color(0xFFF8F5FC))
-            line(silhouette, outline, 2.8f)
-            fill("M9 14 C6 10 10 6 13 8 Q16 9 16 11 Q12 11 9 14Z", Color(0xFF8C7BAE))
-            fill("M34 11 Q36 6 40 9 Q44 12 40 15 Q37 12 34 11Z", Color(0xFF8C7BAE))
-            drawOval(Color(0xFFE1D9F0), Offset(15f, 21f), Size(18f, 15f))
-            line("M12 22 Q15 18 18 22 M30 22 Q33 18 36 22", outline, 2.1f)
-            fill("M20 25 Q24 22 28 25 Q27 28 24 29 Q21 28 20 25Z", outline)
-            line("M24 28 V30 Q21 34 18 31 M24 30 Q27 34 30 31", outline, 1.8f)
-        }
-    }
+    Image(
+        painter = painterResource(com.example.huddle.R.drawable.huddle_bear_mark),
+        contentDescription = "Huddle",
+        modifier = modifier,
+        contentScale = ContentScale.Fit
+    )
+}
+
+@Composable
+internal fun HuddleWordmark(modifier: Modifier = Modifier) {
+    Image(
+        painter = painterResource(com.example.huddle.R.drawable.huddle_wordmark),
+        contentDescription = "Huddle personal messenger",
+        modifier = modifier,
+        contentScale = ContentScale.Fit
+    )
 }
 
 private data class PortraitPalette(val bg: Long, val skin: Long, val shade: Long, val hair: Long, val shirt: Long)

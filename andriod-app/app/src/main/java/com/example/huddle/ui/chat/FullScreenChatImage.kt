@@ -1,4 +1,4 @@
-package com.example.huddle.ui
+package com.example.huddle.ui.chat
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image

@@ -6,7 +6,6 @@ import android.util.LruCache
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
-import com.example.huddle.BuildConfig
 import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
@@ -21,41 +20,55 @@ import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.util.concurrent.TimeUnit
 
-class Repository private constructor(private val store: SessionStore) {
+class Repository private constructor(private val context: Context, private val store: SessionStore) {
     private val messageImages = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
     private val imageDownloads = Semaphore(3)
 
-    suspend fun messageImage(context: Context, message: Message, fullSize: Boolean = false): Bitmap {
+    private fun diskImage(context: Context, key: String): File {
+        val name = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(key.toByteArray()).joinToString("") { "%02x".format(it) }
+        return File(File(context.cacheDir, "huddle-images"), name)
+    }
+
+    suspend fun messageImage(context: Context, message: Message, fullSize: Boolean = false,
+        progress: (Float) -> Unit = {}): Bitmap {
         val attachment = requireNotNull(message.attachment)
         require(attachment.kind == "image" && attachment.size <= AttachmentTransfer.MAX_BYTES)
         if (session == null) throw SessionExpired()
-        val key = attachment.fileId + if (fullSize) ":full" else ":thumbnail"
+        val key = "${attachment.fileId}:${if (fullSize) "full" else "thumbnail"}"
         messageImages.get(key)?.let { return it }
         return imageDownloads.withPermit {
             messageImages.get(key)?.let { return@withPermit it }
             val currentSession = session ?: throw SessionExpired()
-            val body = authorized { api.download(it, message.conversationId, message.id) }
             withContext(Dispatchers.IO) {
+                val cached = diskImage(context, key)
                 val temp = File.createTempFile("chat-image-", ".tmp", context.cacheDir)
                 try {
-                    body.use { response ->
-                        response.byteStream().use { input ->
-                            temp.outputStream().use { output ->
-                                val buffer = ByteArray(8192)
-                                var total = 0L
-                                while (true) {
-                                    val count = input.read(buffer)
-                                    if (count < 0) break
-                                    total += count
-                                    require(total <= AttachmentTransfer.MAX_BYTES)
-                                    output.write(buffer, 0, count)
+                    if (cached.isFile) progress(1f)
+                    if (!cached.isFile) {
+                        val body = authorized { api.download(it, message.conversationId, message.id) }
+                        body.use { response ->
+                            response.byteStream().use { input ->
+                                temp.outputStream().use { output ->
+                                    val buffer = ByteArray(8192)
+                                    var total = 0L
+                                    while (true) {
+                                        val count = input.read(buffer)
+                                        if (count < 0) break
+                                        total += count
+                                        require(total <= AttachmentTransfer.MAX_BYTES)
+                                        output.write(buffer, 0, count)
+                                        if (attachment.size > 0) progress((total.toFloat() / attachment.size).coerceIn(0f, 1f))
+                                    }
                                 }
                             }
                         }
+                        cached.parentFile?.mkdirs()
+                        if (!temp.renameTo(cached)) temp.copyTo(cached, overwrite = true)
                     }
-                    val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(temp)) { decoder, info, _ ->
+                    val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(cached)) { decoder, info, _ ->
                         val width = info.size.width
                         val height = info.size.height
                         val target = if (fullSize) 2560f else 1024f
@@ -72,7 +85,7 @@ class Repository private constructor(private val store: SessionStore) {
         }
     }
     private val api = Retrofit.Builder()
-        .baseUrl(BuildConfig.BASE_URL)
+        .baseUrl(BackendConfig.baseUrl)
         .client(OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build())
         .addConverterFactory(GsonConverterFactory.create())
         .build().create(HuddleApi::class.java)
@@ -149,10 +162,21 @@ class Repository private constructor(private val store: SessionStore) {
         api.uploadAvatar(auth, AttachmentTransfer(context).part(file, progress))
     }
     suspend fun removeAvatar() = authorized { api.removeAvatar(it) }
-    suspend fun avatar(userId: String, fileId: String): ByteArray {
-        synchronized(avatarCache) { avatarCache[fileId]?.let { return it } }
-        val bytes = authorized { api.avatar(it, userId).use { body -> body.bytes() } }
-        synchronized(avatarCache) { avatarCache[fileId] = bytes }
+    suspend fun avatar(context: Context, userId: String, fileId: String): ByteArray {
+        val key = "avatar:$userId:$fileId"
+        synchronized(avatarCache) { avatarCache[key]?.let { return it } }
+        val file = diskImage(context, key)
+        val bytes = if (file.isFile) withContext(Dispatchers.IO) { file.readBytes() } else {
+            val downloaded = authorized { api.avatar(it, userId).use { body -> body.bytes() } }
+            withContext(Dispatchers.IO) {
+                file.parentFile?.mkdirs()
+                val temp = File.createTempFile("avatar-", ".tmp", context.cacheDir)
+                try { temp.writeBytes(downloaded); if (!temp.renameTo(file)) temp.copyTo(file, overwrite = true) }
+                finally { temp.delete() }
+            }
+            downloaded
+        }
+        synchronized(avatarCache) { avatarCache[key] = bytes }
         return bytes
     }
     suspend fun registerDevice(token: String) = authorized { api.registerDevice(it, DeviceToken(token)) }
@@ -173,10 +197,24 @@ class Repository private constructor(private val store: SessionStore) {
             replyTo?.toRequestBody(plain), clientId?.toRequestBody(plain)) }
     }
 
-    suspend fun download(context: Context, id: String, message: Message, progress: (Float) -> Unit) =
-        authorized { auth ->
-            AttachmentTransfer(context).save(api.download(auth, id, message.id), requireNotNull(message.attachment), progress)
+    suspend fun download(context: Context, id: String, message: Message, progress: (Float) -> Unit): File {
+        val attachment = requireNotNull(message.attachment)
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(attachment.fileId.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val extension = attachment.name.substringAfterLast('.', "").takeIf { it.matches(Regex("[a-zA-Z0-9]{1,8}")) }
+        val directory = File(context.cacheDir, "attachments").apply { mkdirs() }
+        val cached = File(directory, digest + (extension?.let { ".$it" } ?: ""))
+        if (cached.isFile && cached.length() == attachment.size) {
+            progress(1f)
+            return cached
         }
+        return authorized { auth ->
+            val downloaded = AttachmentTransfer(context).save(api.download(auth, id, message.id), attachment, progress)
+            if (!downloaded.renameTo(cached)) downloaded.copyTo(cached, overwrite = true).also { downloaded.delete() }
+            cached
+        }
+    }
 
     suspend fun logout(deviceToken: String? = null) {
         val current = session
@@ -192,13 +230,14 @@ class Repository private constructor(private val store: SessionStore) {
     fun clear() {
         session = null
         messageImages.evictAll()
+        File(context.cacheDir, "huddle-images").deleteRecursively()
         store.clear()
     }
 
     companion object {
         @Volatile private var instance: Repository? = null
         fun get(context: Context): Repository = instance ?: synchronized(this) {
-            instance ?: Repository(SessionStore(context.applicationContext)).also { instance = it }
+            instance ?: Repository(context.applicationContext, SessionStore(context.applicationContext)).also { instance = it }
         }
     }
 }

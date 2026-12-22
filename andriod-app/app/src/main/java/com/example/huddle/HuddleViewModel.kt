@@ -1,7 +1,9 @@
 package com.example.huddle
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.huddle.data.*
@@ -13,11 +15,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import androidx.core.content.FileProvider
 import retrofit2.HttpException
 import java.io.IOException
 import java.io.File
 
-enum class Screen { RESTORE, AUTH, WELCOME, CHATS, SEARCH, CONTACTS, CHAT, PROFILE, ATTACHMENT, PRIVACY }
+enum class Screen { RESTORE, AUTH, WELCOME, CHATS, SEARCH, CONTACTS, CHAT, PROFILE, ATTACHMENT, PRIVACY, SETTINGS }
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 data class HuddleState(
@@ -78,6 +81,7 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
     private var lastTypingUpdate = 0L
     private var lastReadSent: String? = null
     private var profileReturn = Screen.CHATS
+    private var privacyReturn = Screen.CHATS
     private var pendingConversation: String? = null
     private var transfer: Job? = null
     private var chatObservation: Job? = null
@@ -213,6 +217,12 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
             current.copy(user = current.user?.let(update), profile = current.profile?.let(update),
                 conversation = current.conversation?.let(::updateChat), conversations = current.conversations.map(::updateChat),
                 results = current.results.map(update))
+        }
+        val current = state.value
+        (listOfNotNull(current.user, current.profile) + current.conversations.mapNotNull { it.otherUser } +
+            current.results + current.contactResults + listOfNotNull(current.conversation?.otherUser))
+            .distinctBy { it.id }.forEach { user ->
+                viewModelScope.launch { if (offline.owner != null) offline.saveProfile(user) }
         }
     }
 
@@ -648,6 +658,7 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
         stopTyping()
         try {
             val file = AttachmentTransfer(context).describe(uri, mimeType)
+            require(!file.mimeType.startsWith("audio/")) { "Sending audio and voice messages is currently disabled." }
             require(file.size <= AttachmentTransfer.MAX_BYTES) { "File exceeds 25 MB." }
             mutableState.update { it.copy(screen = Screen.ATTACHMENT, selectedAttachment = file,
                 previewMessage = null, previewFile = null, error = null,
@@ -668,6 +679,25 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
                 mutableState.update { it.copy(previewFile = file) }
             } catch (error: Exception) { report(error) }
             finally { mutableState.update { it.copy(transferring = false) } }
+        }
+    }
+
+    fun openAttachment(message: Message) {
+        val attachment = message.attachment ?: return
+        stopTyping()
+        transfer?.cancel()
+        transfer = viewModelScope.launch {
+            try {
+                val file = repository.download(context, message.conversationId, message) { }
+                val content = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                val intent = Intent(Intent.ACTION_VIEW).setDataAndType(content, attachment.mimeType)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            } catch (error: Exception) {
+                if (error !is CancellationException) {
+                    Toast.makeText(context, "Could not open attachment", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
@@ -695,7 +725,6 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
     fun closeAttachment() {
         if (state.value.transferring) return
         state.value.selectedAttachment?.let(::cleanSelection)
-        state.value.previewFile?.delete()
         mutableState.update { it.copy(screen = Screen.CHAT, selectedAttachment = null, previewMessage = null,
             previewFile = null, error = null) }
         refreshVisible()
@@ -759,8 +788,15 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
         profileReturn = state.value.screen
         mutableState.update { it.copy(screen = Screen.PROFILE, profile = null, typing = false, error = null) }
         navigate(Screen.PROFILE) {
-            val profile = repository.profile(id)
-            mutableState.update { if (it.screen == Screen.PROFILE) it.copy(profile = profile) else it }
+            val cached = offline.profile(id)
+            if (cached != null) mutableState.update { if (it.screen == Screen.PROFILE) it.copy(profile = cached) else it }
+            try {
+                val profile = repository.profile(id)
+                offline.saveProfile(profile)
+                mutableState.update { if (it.screen == Screen.PROFILE) it.copy(profile = profile) else it }
+            } catch (error: IOException) {
+                if (cached == null) throw error
+            }
         }
     }
 
@@ -819,6 +855,7 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun showPrivacy() {
+        privacyReturn = state.value.screen
         mutableState.update { it.copy(screen = Screen.PRIVACY, blockedUsers = emptyList(), error = null) }
         navigate(Screen.PRIVACY) {
             val blocked = repository.blocked()
@@ -828,8 +865,20 @@ class HuddleViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closePrivacy() {
         navigation?.cancel()
-        mutableState.update { it.copy(screen = Screen.CHATS, loading = false, error = null) }
+        val destination = privacyReturn
+        mutableState.update { it.copy(screen = destination, loading = false, error = null) }
+        if (destination == Screen.CHATS) loadChats()
+    }
+
+    fun showChats() {
+        navigation?.cancel()
+        mutableState.update { it.copy(screen = Screen.CHATS, profile = null, conversation = null, loading = false, error = null) }
         loadChats()
+    }
+
+    fun showSettings() {
+        navigation?.cancel()
+        mutableState.update { it.copy(screen = Screen.SETTINGS, conversation = null, loading = false, error = null) }
     }
 
     fun setBlocked(user: User, blocked: Boolean) {

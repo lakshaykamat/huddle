@@ -1,15 +1,12 @@
-package com.example.huddle.ui
+package com.example.huddle.ui.attachments
 
-import android.Manifest
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.media.MediaPlayer
-import android.media.MediaRecorder
 import android.net.Uri
 import android.provider.MediaStore
 import android.os.ParcelFileDescriptor
@@ -30,110 +27,29 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.huddle.HuddleState
 import com.example.huddle.HuddleViewModel
+import com.example.huddle.ui.HuddleGlyph
+import com.example.huddle.ui.HuddleIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.UUID
 
 @Composable
 fun AttachmentButtons(model: HuddleViewModel) {
-    val context = LocalContext.current
-    var recording by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { model.selectAttachment(it) }
     }
-    val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) recording = true
-        else Toast.makeText(context, "Microphone permission is required to record.", Toast.LENGTH_SHORT).show()
-    }
     Row {
-        IconButton(onClick = { picker.launch(arrayOf("image/*", "video/*", "audio/*", "application/pdf", "text/plain",
+        IconButton(onClick = { picker.launch(arrayOf("image/*", "video/*", "application/pdf", "text/plain",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "application/vnd.openxmlformats-officedocument.presentationml.presentation")) }) {
             HuddleGlyph(HuddleIcon.Attach, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant, "Attach file")
         }
-        IconButton(onClick = {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
-                recording = true
-            else microphone.launch(Manifest.permission.RECORD_AUDIO)
-        }) {
-            HuddleGlyph(HuddleIcon.Mic, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant, "Voice note")
-        }
     }
-    if (recording) RecordingDialog(
-        onDismiss = { recording = false },
-        onRecorded = { file ->
-            recording = false
-            model.selectAttachment(Uri.fromFile(file), "audio/mp4")
-        },
-    )
-}
-
-@Composable
-private fun RecordingDialog(onDismiss: () -> Unit, onRecorded: (File) -> Unit) {
-    val context = LocalContext.current
-    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
-    var file by remember { mutableStateOf<File?>(null) }
-    var handedOff by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    DisposableEffect(Unit) {
-        onDispose {
-            runCatching { recorder?.stop() }
-            recorder?.release()
-            if (!handedOff) file?.delete()
-        }
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Record voice note") },
-        text = { Text(error ?: if (recorder != null) "Recording…" else "Start recording when ready.") },
-        confirmButton = {
-            TextButton(onClick = {
-                if (recorder == null) {
-                    val directory = File(context.cacheDir, "recordings").apply { mkdirs() }
-                    val output = File(directory, "voice-${UUID.randomUUID()}.m4a")
-                    file = output
-                    try {
-                        @Suppress("DEPRECATION")
-                        val next = MediaRecorder()
-                        recorder = next
-                        next.setAudioSource(MediaRecorder.AudioSource.MIC)
-                        next.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                        next.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                        next.setOutputFile(output.absolutePath)
-                        next.prepare()
-                        next.start()
-                        error = null
-                    } catch (failure: Exception) {
-                        recorder?.release()
-                        recorder = null
-                        output.delete()
-                        error = failure.message ?: "Recording failed."
-                    }
-                } else {
-                    try {
-                        recorder?.stop()
-                        val output = requireNotNull(file)
-                        handedOff = true
-                        onRecorded(output)
-                    } catch (failure: Exception) {
-                        file?.delete()
-                        error = failure.message ?: "Recording failed. Try again."
-                    } finally {
-                        recorder?.release()
-                        recorder = null
-                    }
-                }
-            }) { Text(if (recorder == null) "Start" else "Stop and preview") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
 }
 
 @Composable

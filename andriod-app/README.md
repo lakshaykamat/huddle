@@ -13,36 +13,16 @@ Install Android Studio, Android SDK Platform 37, and a compatible JDK (17 or new
 
 The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Android Gradle Plugin 9.0.1 may warn that Platform 37 is newer than its tested SDK range.
 
-## Connect to the server
+## Backend
 
-Start MongoDB and the server using the [server instructions](../server/README.md).
-
-The debug build uses `http://127.0.0.1:3000/` from `gradle.properties`. Forward the port for each connected device or emulator.
-
-~~~powershell
-adb reverse tcp:3000 tcp:3000
-.\gradlew.bat :app:installDebug "-PhuddleLocalUrl=http://127.0.0.1:3000/"
-~~~
-
-When multiple devices are connected, select each with `adb -s <device-id> reverse tcp:3000 tcp:3000`. Repeat forwarding after reconnecting a device.
-
-For a device on the same network, set `huddleLocalUrl` to the host's reachable address and ensure the firewall allows the port. URLs must end in a slash. Debug builds allow HTTP for local development.
-
-For a deployed server, provide an HTTPS URL when building release:
-
-~~~powershell
-.\gradlew.bat :app:assembleRelease "-PhuddleDeployedUrl=https://your-server.example/"
-~~~
-
-The release URL defaults to a non-routable placeholder until configured. Release builds disallow cleartext traffic. Configure release signing separately for distribution.
+All Android builds use the backend URL defined once in `app/src/main/java/com/example/huddle/data/BackendConfig.kt` for API and realtime connections. Append `/health` to that configured URL to check backend health. The app has no local server override. Both debug and release builds use HTTPS. Configure release signing separately for distribution.
 
 ## Verification
 
-Unit tests cover message merging and timestamp formatting. The opt-in device test exercises registration, search, sending, receiving, and foreground recovery against a running server. Use a disposable database for test accounts and forward the server port first.
+Unit tests cover message merging and timestamp formatting. The opt-in device test exercises registration, search, sending, receiving, and foreground recovery against the configured API. It creates test accounts on that backend.
 
 ~~~powershell
-adb reverse tcp:3000 tcp:3000
-.\gradlew.bat :app:connectedDebugAndroidTest "-PhuddleLocalUrl=http://127.0.0.1:3000/" "-Pandroid.testInstrumentationRunnerArguments.huddleLive=true"
+.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.huddleLive=true"
 ~~~
 
 Without `huddleLive=true`, the live test is skipped. The test creates two accounts on the configured server.
